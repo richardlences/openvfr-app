@@ -38,6 +38,27 @@ describe('buildAirspaceIndex', () => {
     const fc: FeatureCollection = { type: 'FeatureCollection', features: [area('EKR99 TEST', 'TSA', 0), area('EKR98 TEST', 'TRA', 2)] }
     expect(buildAirspaceIndex(fc).map(e => e.designator)).toEqual(['EKR99', 'EKR98'])
   })
+  it('indexes Slovak prohibited, TRA and TSA areas and matches NOTAMs to them', () => {
+    const sk: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        area('LZP1 MOCHOVCE', 'R', 0),
+        area('LZP29 JASLOVSKÉ BOHUNICE', 'P', 2),
+        area('LZTRA4A', 'TRA', 4),
+        area('LZTRA4B', 'TRA', 6),
+        area('LZTSA1', 'TSA', 8),
+      ],
+    }
+    const idx = buildAirspaceIndex(sk)
+    expect(idx.map(e => e.designator)).toEqual(['LZP1', 'LZP29', 'LZTRA4A', 'LZTRA4B', 'LZTSA1'])
+    const r = matchNotamsToAirspace(idx, [
+      notam('sk1', 'LZP1 MOCHOVCE RESTRICTIONS'),
+      notam('sk2', 'LZTRA4 ACT FL125-FL245'),
+      notam('sk3', 'LZTSA 1 ACT'),
+    ])
+    expect(r.matches.map(m => m.airspaceName).sort()).toEqual(['LZP1 MOCHOVCE', 'LZTRA4A', 'LZTRA4B', 'LZTSA1'])
+    expect([...r.matchedNotamIds].sort()).toEqual(['sk1', 'sk2', 'sk3'])
+  })
 })
 
 describe('matchNotamsToAirspace', () => {

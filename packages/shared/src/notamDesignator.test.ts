@@ -25,4 +25,14 @@ describe('extractDesignators', () => {
   it('does not match a 1-2 digit number without R/D as the third char', () => {
     expect(extractDesignators('SEE AIP ENR 2.2 ITEM 7.')).toEqual([])
   })
+
+  it('extracts Slovak restricted, danger, prohibited, TRA and TSA designators', () => {
+    expect(extractDesignators('LZR24 LEST AND LZD1 SKLENE ACT')).toEqual(['LZR24', 'LZD1'])
+    expect(extractDesignators('PROHIBITED AREA LZP1 MOCHOVCE AND LZP29 JASLOVSKE BOHUNICE')).toEqual(['LZP1', 'LZP29'])
+    expect(extractDesignators('LZTRA4A AND LZTRA 7Y AND LZTSA1 ACT')).toEqual(['LZTRA4A', 'LZTRA7Y', 'LZTSA1'])
+  })
+
+  it('does not treat generic 3-letter P abbreviations like SUP199 or AIP24 as prohibited areas', () => {
+    expect(extractDesignators('SEE SUP199 AND AIP24 AND EXP12.')).toEqual([])
+  })
 })

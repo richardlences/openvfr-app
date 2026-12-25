@@ -23,6 +23,18 @@ describe('foldForSearch', () => {
     expect(foldForSearch('Genève')).toBe('GENEVE')
     expect(foldForSearch('Łódź')).toBe('LODZ')
   })
+  it('Slovak', () => {
+    expect(foldForSearch('Bratislava M. R. Štefánik')).toBe('BRATISLAVA M. R. STEFANIK')
+    expect(foldForSearch('Košice')).toBe('KOSICE')
+    expect(foldForSearch('Piešťany')).toBe('PIESTANY')
+    expect(foldForSearch('Žilina')).toBe('ZILINA')
+    expect(foldForSearch('Šaľa')).toBe('SALA')
+    expect(foldForSearch('Očová')).toBe('OCOVA')
+    expect(foldForSearch('Spišská Nová Ves')).toBe('SPISSKA NOVA VES')
+    expect(foldForSearch('Ružomberok')).toBe('RUZOMBEROK')
+    expect(foldForSearch('Trenčín')).toBe('TRENCIN')
+    expect(foldForSearch('Holíč')).toBe('HOLIC')
+  })
   it('is the plain upper case for ASCII, and a decomposed accent folds the same as a composed one', () => {
     expect(foldForSearch('Stockholm Arlanda ESSA')).toBe('STOCKHOLM ARLANDA ESSA')
     expect(foldForSearch('A\u0308')).toBe(foldForSearch('Ä'))

@@ -8,7 +8,7 @@ account is required: sign in with a passkey or an email code.
 [![CI](https://github.com/OpenVFR/openvfr-app/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenVFR/openvfr-app/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-**Status: beta.** Data coverage: Sweden and Denmark; APIs, data formats, and UI
+**Status: beta.** Data coverage: Sweden, Denmark, Germany, Austria, and Slovakia; APIs, data formats, and UI
 are still changing. Released under the [MIT License](./LICENSE).
 
 ## ⚠️ Situational awareness only
@@ -145,6 +145,7 @@ and links to the website's full credits page,
 * **[Energistyrelsen – Stamdataregister for vindkraftanlæg](https://ens.dk/analyser-og-statistik/data-oversigt-over-energisektoren)** — wind turbine heights and positions in Denmark (public register of the Danish Energy Agency; no explicit licence is published, credited as the source).
 * **[LFV](https://daim.lfv.se/echarts/dronechart/API/)** — en-route obstacle data in Sweden (masts, towers, chimneys) and the temporary restricted/danger areas set up by AIP supplements (CC BY 4.0 as published for LFV's open geodata services), the Daily Use Plan of planned activity in restricted and danger areas, and the aerodrome and airspace information of eAIP Sweden (© LFV).
 * **[Austro Control](https://www.austrocontrol.at/)** — the AIP Austria (aerodrome information, frequencies, circuits, routes) and the obstacle data set (© Austro Control GmbH, CC BY 4.0).
+* **[LPS SR · AIS Slovakia](https://aim.lps.sk/web/)** — eAIP Slovakia aerodrome charts (AD 2) and Area 1 air navigation obstacles (ENR 5.4, © LPS SR, š. p.).
 * **[Naviair](https://aim.naviair.dk/)** and **[DFS](https://aip.dfs.de/basicVFR/)** — aerodrome information, frequencies, circuits and routes of Denmark (VFR Flight Guide) and Germany (AIP VFR and its visual charts); © Naviair / Trafikstyrelsen and © DFS, the source is shown with each value.
 * **[Bundesnetzagentur – Marktstammdatenregister](https://www.marktstammdatenregister.de/)**, **[DFS obstacle data set](https://aip.dfs.de/datasets/)**, **Land Niederösterreich**, **Land Steiermark**, **Land Vorarlberg** — wind turbine and obstacle data of Germany and Austria (dl-de/by-2-0, CC BY 4.0).
 * **[OpenFlightMaps](https://www.openflightmaps.org/)** — airspace, aerodromes,

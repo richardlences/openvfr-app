@@ -179,6 +179,24 @@ region-bbox tables, etc.) is not included in this repository — build your
 own tooling around the steps above, matching the file formats and property
 schemas documented in `docs/architecture.md`.
 
+### Slovakia (`sk` / LZBB FIR) quick-start pipeline
+
+For Slovakia, `scripts/build-slovakia-data.py` builds the aviation GeoJSON
+datasets, official Area 1 obstacles, AD 2 charts index, `search-index.json`
+and `manifest.json` directly from public OpenFlightMaps (`lzbb`) and LPS SR
+eAIP Slovakia (`aim.lps.sk`) sources (optionally merging OpenAIP obstacles
+when `OPENAIP_API_KEY` is set):
+
+```sh
+python3 scripts/build-slovakia-data.py --out-dir apps/web/public/tiles
+```
+
+To allow the API chart pass-through to stream official Slovak AD 2 PDF
+charts for the web app, include `aim.lps.sk` in `CHART_DOCUMENT_HOSTS`.
+For the Slovakia basemap extract (bbox `16.8,47.7,22.6,49.6`), use
+`pmtiles extract` on a Protomaps build and the Geofabrik
+`europe/slovakia-latest.osm.pbf` extract for landuse/landmarks/water.
+
 ## 3. Auth / API configuration
 
 The `api` service (Hono) needs these environment variables — copy the

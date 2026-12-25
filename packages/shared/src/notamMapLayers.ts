@@ -52,9 +52,9 @@ export interface NotamAirspaceMatch {
   matchedNotamIds: Set<string>
 }
 
-const NAME_DESIGNATOR = /^([A-Z]{2}[RD]\d{1,4}[A-Z]?)(?![A-Z0-9])/
+const NAME_DESIGNATOR = /^([A-Z]{2}(?:[RDP]|T[RS]A)\s?\d{1,4}[A-Z]?)(?![A-Z0-9])/
 
-/** Charted restricted / danger / TRA / TSA polygons, keyed by their name's designator. */
+/** Charted restricted / prohibited / danger / TRA / TSA polygons, keyed by their name's designator. */
 export function buildAirspaceIndex(fc: FeatureCollection): AirspaceIndexEntry[] {
   const out: AirspaceIndexEntry[] = []
   for (const f of fc.features) {
@@ -62,11 +62,11 @@ export function buildAirspaceIndex(fc: FeatureCollection): AirspaceIndexEntry[] 
     if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) continue
     const p = (f.properties ?? {}) as Record<string, unknown>
     const cls = String(p['class'] ?? '')
-    if (cls !== 'R' && cls !== 'D' && !isTemporaryReserved(cls)) continue
+    if (cls !== 'R' && cls !== 'P' && cls !== 'D' && !isTemporaryReserved(cls)) continue
     const name = String(p['name'] ?? '')
     const m = NAME_DESIGNATOR.exec(name)
     if (!m) continue
-    out.push({ name, designator: m[1]!, geometry: g })
+    out.push({ name, designator: m[1]!.replace(/\s+/g, ''), geometry: g })
   }
   return out
 }
