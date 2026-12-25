@@ -81,6 +81,7 @@ import { registerAerodromeImages } from '../utils/aerodromeIcons'
 import { registerNavaidImages } from '../utils/navaidIcons'
 import { registerWindBarbIcon, registerAllWindBarbIcons } from '../utils/windBarbIcons'
 import { useWindGrid } from '../hooks/useWindGrid'
+import { useWeatherAdvisories, useWeatherRadar } from '../hooks/useWeatherOverlays'
 import { windOverlayAltitude } from '@open-vfr/shared/windGrid'
 import { type AirspaceFeature, type AirspaceSubject, type RegionalNotamHit, airspaceRowKey, notamRowKey } from './AirspacePopup'
 import { queryAirspaceAtPoint } from '@open-vfr/shared/airspaceQuery'
@@ -1726,6 +1727,16 @@ export default function MapView({ auth }: { auth: AuthState }) {
     const src = map.getSource('wind-grid') as import('maplibre-gl').GeoJSONSource | undefined
     src?.setData(windGridFC)
   }, [windGridFC, mapReady])
+
+  // ── Live precipitation radar (RainViewer) & SIGMET/AIRMET polygons ─────────
+  useWeatherRadar(mapReady ? mapRef.current : null, visibility['radar'] ?? false)
+  const wxAdvisoriesFC = useWeatherAdvisories(visibility['advisories'] ?? false)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    const src = map.getSource('wx-advisories') as import('maplibre-gl').GeoJSONSource | undefined
+    src?.setData(wxAdvisoriesFC)
+  }, [wxAdvisoriesFC, mapReady])
 
   // Match regional NOTAMs to charted restricted/danger area polygons by
   // designator code (e.g. "ESD873") -- see useNotamAirspaceMatch.ts. Powers
@@ -4001,14 +4012,60 @@ export default function MapView({ auth }: { auth: AuthState }) {
         })
       }
 
-      if (airspaceHits.length > 0 || regionalNotamHits.length > 0) {
+      // Also include active SIGMET / AIRMET polygons at the click point so
+      // pilots can read the full raw advisory text, altitude band and validity.
+      const wxAdvHits = map.getLayer('wx-advisories-fill')
+        ? map.queryRenderedFeatures(e.point, { layers: ['wx-advisories-fill'] })
+        : []
+      const seenAdvIds = new Set<string>()
+      const advisoryFeatures: AirspaceFeature[] = []
+      for (const hit of wxAdvHits) {
+        const p = hit.properties as Record<string, unknown>
+        const id = String(p.id ?? '')
+        if (!id || seenAdvIds.has(id)) continue
+        seenAdvIds.add(id)
+        const advType = String(p.type ?? 'SIGMET')
+        const hazardLabel = String(p.hazardLabel ?? p.hazard ?? 'Weather advisory')
+        const firPart = p.firName ? ` — ${String(p.firName)}` : (p.firId ? ` — ${String(p.firId)}` : '')
+        const baseFt = typeof p.baseFt === 'number' && Number.isFinite(p.baseFt) ? p.baseFt : 0
+        const topFt = typeof p.topFt === 'number' && Number.isFinite(p.topFt) ? p.topFt : 99999
+        const fmtLim = (ft: number, isTop: boolean) => {
+          if (ft <= 0) return 'SFC'
+          if (isTop && ft >= 99999) return 'UNL'
+          if (ft >= 10000 && ft % 500 === 0) return `FL${String(Math.round(ft / 100)).padStart(3, '0')}`
+          return `${ft}ft MSL`
+        }
+        const metaParts = [
+          p.validFrom && p.validTo ? `Valid ${String(p.validFrom).slice(0, 16).replace('T', ' ')}Z – ${String(p.validTo).slice(0, 16).replace('T', ' ')}Z` : null,
+          p.movement ? `Movement: ${String(p.movement)}` : null,
+          p.change ? `Intensity: ${String(p.change)}` : null,
+        ].filter(Boolean)
+        const rawText = String(p.rawText ?? '').trim()
+        const remarks = [...metaParts, rawText].filter(Boolean).join('\n')
+        advisoryFeatures.push({
+          class: advType,
+          type: hazardLabel,
+          name: `${advType} ${String(p.hazard ?? '')}${firPart}`.trim(),
+          lower: fmtLim(baseFt, false),
+          upper: fmtLim(topFt, true),
+          lower_ft: baseFt,
+          upper_ft: topFt,
+          remarks: remarks || undefined,
+          coords: notamGeometryRing(hit.geometry),
+        })
+      }
+
+      if (airspaceHits.length > 0 || regionalNotamHits.length > 0 || advisoryFeatures.length > 0) {
         // Attach matched active NOTAM(s) to each clicked feature by name --
         // see useNotamAirspaceMatch.ts. Uses the ref (not the hook value
         // directly) since this click handler closure is registered once.
-        const withNotams = (airspaceHits as AirspaceFeature[]).map((f) => {
-          const match = matchedAirspaceRef.current.find((m) => m.airspaceName === f.name)
-          return match ? { ...f, notams: match.notams } : f
-        })
+        const withNotams = [
+          ...advisoryFeatures,
+          ...(airspaceHits as AirspaceFeature[]).map((f) => {
+            const match = matchedAirspaceRef.current.find((m) => m.airspaceName === f.name)
+            return match ? { ...f, notams: match.notams } : f
+          }),
+        ]
         setActivePopup({
           kind: 'airspace',
           features: withNotams,

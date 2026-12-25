@@ -64,6 +64,14 @@ BROWSER_UA = (
 LPS_AIP_INDEX_URL = "https://aim.lps.sk/web/index.php?fn=200&lng=en"
 LPS_SOURCE_URL = "https://aim.lps.sk/web/"
 LPS_VFRM_URL = "https://gis.lps.sk/vfrm/index.html"
+LPS_AUP_RES_URL = (
+    "https://gis.lps.sk/server/rest/services/Hosted/Reservation_(Public)2/FeatureServer/0/query"
+    "?where=1%3D1&outFields=*&returnGeometry=false&f=json"
+)
+LPS_AUP_STATUS_URL = (
+    "https://gis.lps.sk/server/rest/services/Hosted/Status_(Public)/FeatureServer/0/query"
+    "?where=1%3D1&outFields=*&returnGeometry=false&f=json"
+)
 LPS_VFRM_LINES_URL = (
     "https://gis.lps.sk/server/rest/services/VFRM/VFRM_popup/MapServer/6/query"
     "?where=subtype%3D4&outFields=*&outSR=4326&f=geojson"
@@ -1355,6 +1363,95 @@ def merge_lps_vfrm_charts(charts_index: dict[str, Any], effective_date: str) -> 
     return added
 
 
+def fetch_lps_aup_activation() -> dict[str, Any]:
+    """
+    Fetch live Slovak AUP/UUP airspace reservations from LPS SR's public LARA
+    ArcGIS FeatureServer and convert to OpenVFR's `openvfr.activation/1` schema
+    for `sk-activation.json` (deliberately omitted from manifest.json).
+    """
+    headers = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
+    res_data = json.loads(http_get(LPS_AUP_RES_URL, headers=headers, timeout=20).decode("utf-8"))
+    try:
+        st_data = json.loads(http_get(LPS_AUP_STATUS_URL, headers=headers, timeout=15).decode("utf-8"))
+    except Exception:
+        st_data = {}
+
+    latest_ms = 0
+    for f in st_data.get("features") or []:
+        u = (f.get("attributes") or {}).get("latestupdate")
+        if isinstance(u, (int, float)) and u > latest_ms:
+            latest_ms = int(u)
+    now_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    created_dt = (
+        datetime.datetime.fromtimestamp(latest_ms / 1000.0, tz=datetime.timezone.utc).replace(microsecond=0)
+        if latest_ms > 0
+        else now_dt
+    )
+    created_iso = created_dt.isoformat().replace("+00:00", "Z")
+
+    by_date: dict[str, dict[str, list[dict[str, Any]]]] = {now_dt.date().isoformat(): {}}
+    row_count = 0
+    for feat in res_data.get("features") or []:
+        a = feat.get("attributes") or {}
+        airspace = str(a.get("airspace") or "").strip()
+        if not airspace:
+            continue
+        if str(a.get("status") or "").strip().upper() == "CANCELLED":
+            continue
+        desig = re.sub(r"\s+", "", airspace.upper())
+        start_ms = a.get("startdate")
+        end_ms = a.get("enddate")
+        if not isinstance(start_ms, (int, float)) or not isinstance(end_ms, (int, float)) or end_ms <= start_ms:
+            continue
+
+        start_dt = datetime.datetime.fromtimestamp(start_ms / 1000.0, tz=datetime.timezone.utc).replace(microsecond=0)
+        end_dt = datetime.datetime.fromtimestamp(end_ms / 1000.0, tz=datetime.timezone.utc).replace(microsecond=0)
+        start_iso = start_dt.isoformat().replace("+00:00", "Z")
+        end_iso = end_dt.isoformat().replace("+00:00", "Z")
+        start_day = start_dt.date()
+        end_day = end_dt.date()
+
+        base = str(a.get("base") or "").strip()
+        top = str(a.get("top_") or "").strip()
+        info = " – ".join(x for x in (base, top) if x)
+        row = {
+            "desig": desig,
+            "name": str(a.get("label2") or desig).strip(),
+            "upper": top,
+            "start": start_iso,
+            "end": end_iso,
+            "start_raw": start_dt.strftime("%H:%M") if start_day == end_day else start_day.isoformat(),
+            "end_raw": end_dt.strftime("%H:%M") if start_day == end_day else end_day.isoformat(),
+            "activity": str(a.get("activity_code") or "").strip(),
+            "info": info,
+            "section": str(a.get("airspace_type") or "AUP").strip(),
+        }
+
+        cur = start_day
+        for _ in range(7):
+            if cur > end_day:
+                break
+            by_date.setdefault(cur.isoformat(), {}).setdefault(desig, []).append(row)
+            cur += datetime.timedelta(days=1)
+        row_count += 1
+
+    plans = [
+        {"date": d, "version": 1, "created": created_iso, "areas": areas}
+        for d, areas in sorted(by_date.items())
+    ]
+    print(f"[aup] Fetched {row_count} active LPS SR AUP/UUP reservations across {len(plans)} day(s)")
+    return {
+        "schema": "openvfr.activation/1",
+        "country": COUNTRY_CODE,
+        "source": {
+            "name": "LPS SR AUP/UUP (LARA)",
+            "url": LPS_VFRM_URL,
+            "attribution": "LPS SR AUP/UUP",
+        },
+        "plans": plans,
+    }
+
+
 # ── 3. Manifest & Search Index Updates ───────────────────────────────────────
 
 
@@ -1460,6 +1557,11 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-vfrm",
         action="store_true",
         help="Skip fetching LPS SR VFR Manual traffic circuits and VFR aerodrome PDF sheets",
+    )
+    parser.add_argument(
+        "--skip-aup",
+        action="store_true",
+        help="Skip fetching live LPS SR AUP/UUP airspace activation into sk-activation.json",
     )
     parser.add_argument(
         "--openaip-key",
@@ -1574,6 +1676,16 @@ def main(argv: list[str] | None = None) -> int:
             size, sha = write_json_atomic(out_dir / fname, charts_index)
             file_meta[fname] = (size, sha)
             print(f"[write] {fname}: {len(charts_index['aerodromes'])} aerodromes ({size:,} bytes)")
+
+    # 2c. Live AUP/UUP airspace activation (deliberately omitted from manifest.json per OpenVFR convention)
+    if not args.skip_aup:
+        try:
+            activation_doc = fetch_lps_aup_activation()
+            act_name = f"{COUNTRY_CODE}-activation.json"
+            act_size, _ = write_json_atomic(out_dir / act_name, activation_doc)
+            print(f"[write] {act_name}: {len(activation_doc['plans'])} plan day(s) ({act_size:,} bytes)")
+        except Exception as exc:
+            print(f"[aup] Warning: LPS SR AUP/UUP fetch failed ({exc}); skipping sk-activation.json", file=sys.stderr)
 
     si_size, si_sha = update_search_index(
         out_dir, datasets["aerodromes"], datasets["navaids"], datasets["waypoints"]

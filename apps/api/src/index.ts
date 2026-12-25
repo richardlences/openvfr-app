@@ -58,6 +58,7 @@ import { pohUsageLine } from './pohUsage'
 import { PohGuards, pohGuardConfigFromEnv, countPdfPages } from './pohGuards'
 import { BodyTooLarge, BodyTimedOut, readLimitedFormData, looksLikePdf } from './upload'
 import { createWeatherCache, type WxUpstreamResult } from './weatherCache'
+import { getWeatherAdvisories, getWeatherRadar, getSlovakiaActivation } from './weatherOverlays'
 import { chartDocumentRoutes } from './chartDocuments'
 import { createBriefingService, parseRouteInput, parseDepartureTime, BriefingInputError, currentBriefingUser, type WeatherFor } from './briefingService'
 import { setOpenMeteoFetch } from '@open-vfr/shared/openMeteo'
@@ -810,6 +811,37 @@ app.get('/api/weather', async (c) => {
   }
   if (r.kind === 'unavailable') return c.json({ error: 'Weather service unavailable' }, 502)
   return c.json(r.data)
+})
+
+// Active international SIGMETs & AIRMETs (NOAA aviationweather.gov, 5-min shared cache).
+app.get('/api/weather/advisories', async (c) => {
+  const user = await requireSession(c)
+  if (!user) return c.json({ error: 'Authentication required.' }, 401)
+  const data = await getWeatherAdvisories()
+  if (!data) return c.json({ error: 'Weather advisories unavailable' }, 502)
+  c.header('Cache-Control', 'public, max-age=120')
+  return c.json(data)
+})
+
+// Live precipitation radar tile frame metadata (RainViewer, 5-min shared cache).
+app.get('/api/weather/radar', async (c) => {
+  const user = await requireSession(c)
+  if (!user) return c.json({ error: 'Authentication required.' }, 401)
+  const frame = await getWeatherRadar()
+  if (!frame) return c.json({ error: 'Weather radar unavailable' }, 502)
+  c.header('Cache-Control', 'public, max-age=120')
+  return c.json(frame)
+})
+
+// Live airspace activation (AUP/UUP) in openvfr.activation/1 format.
+// Public like static <cc>-activation.json files; 10-min shared cache.
+app.get('/api/activation/:country', async (c) => {
+  const cc = c.req.param('country').trim().toLowerCase()
+  if (cc !== 'sk') return c.json({ error: 'No live activation source for this country' }, 404)
+  const data = await getSlovakiaActivation()
+  if (!data) return c.json({ error: 'Airspace activation unavailable' }, 502)
+  c.header('Cache-Control', 'public, max-age=300')
+  return c.json(data)
 })
 
 // ---------------------------------------------------------------------------

@@ -745,6 +745,24 @@ export const LAYER_GROUPS: LayerGroup[] = [
     defaultOn: false,
     section: 'Live',
   },
+  {
+    id: 'radar',
+    // Live precipitation radar tile overlay (RainViewer, managed dynamically by useWeatherRadar).
+    label: 'Weather radar',
+    cssClass: 'groupRadar',
+    layerIds: [],
+    defaultOn: false,
+    section: 'Live',
+  },
+  {
+    id: 'advisories',
+    // Active international SIGMET and AIRMET hazard polygons (NOAA aviationweather.gov).
+    label: 'SIGMET / AIRMET',
+    cssClass: 'groupAdvisories',
+    layerIds: ['wx-advisories-fill', 'wx-advisories-outline', 'wx-advisories-label'],
+    defaultOn: false,
+    section: 'Live',
+  },
 ]
 
 // Tiles are served from /public/tiles/ by Vite (dev) and nginx (prod).
@@ -981,6 +999,13 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
       'wind-grid': {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
+      },
+
+      // Layer 11c — Live SIGMET / AIRMET polygons (updated via useWeatherAdvisories hook).
+      'wx-advisories': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+        attribution: '© <a href="https://aviationweather.gov/">aviationweather.gov</a> (NOAA)',
       },
 
       // Satellite basemap raster — ESRI World Imagery.
@@ -1944,6 +1969,46 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
           ],
           'text-halo-color': '#ffffff',
           'text-halo-width': 1.5,
+        },
+      },
+
+      // ── Live SIGMET / AIRMET polygons (NOAA aviationweather.gov) ────────
+      {
+        id: 'wx-advisories-fill',
+        type: 'fill',
+        source: 'wx-advisories',
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': ['coalesce', ['get', 'fillColor'], 'rgba(220, 38, 38, 0.15)'],
+        },
+      },
+      {
+        id: 'wx-advisories-outline',
+        type: 'line',
+        source: 'wx-advisories',
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#dc2626'],
+          'line-width': 2,
+          'line-dasharray': [4, 2],
+        },
+      },
+      {
+        id: 'wx-advisories-label',
+        type: 'symbol',
+        source: 'wx-advisories',
+        minzoom: 4,
+        layout: {
+          visibility: 'none',
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Medium'],
+          'text-size': 11,
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': ['coalesce', ['get', 'color'], '#dc2626'],
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.6,
         },
       },
 

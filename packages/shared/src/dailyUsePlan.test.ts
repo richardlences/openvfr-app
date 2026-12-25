@@ -49,10 +49,16 @@ describe('dailyUsePlan', () => {
     expect(parseDailyUsePlans({ ...FILE, plans: [{ date: 'x', version: 1 }, ...FILE.plans] })).toHaveLength(3)
   })
 
-  it('finds the designator at the start of an area name', () => {
+  it('finds the designator at the start of an area name (Sweden & Slovakia R/D/P/TRA/TSA)', () => {
     expect(areaDesignator('ESR22A VÄTTERN')).toBe('ESR22A')
     expect(areaDesignator('ESD180 KAUNISVAARA')).toBe('ESD180')
+    expect(areaDesignator('LZR24 MALACKY')).toBe('LZR24')
+    expect(areaDesignator('LZD1 KUCHYNA')).toBe('LZD1')
+    expect(areaDesignator('LZP1 MOCHOVCE')).toBe('LZP1')
+    expect(areaDesignator('LZTRA 3 SLIAC')).toBe('LZTRA3')
+    expect(areaDesignator('LZTSA1')).toBe('LZTSA1')
     expect(areaDesignator('GÖTEBORG TMA')).toBeNull()
+    expect(areaDesignator('SUP12 TEMPORARY')).toBeNull()
   })
 
   it("leads with the plan's entry for today and tomorrow, with version and source, skipping past plans", () => {
@@ -165,5 +171,34 @@ describe('dailyUsePlan', () => {
     await new Promise((r) => setTimeout(r, 20))
     stop()
     expect(seen).toEqual([['ESR16 KUNGSÄNGEN']])
+  })
+
+  it('isolates country plans by ICAO prefix and merges active designators across countries', () => {
+    const seFile = {
+      ...FILE,
+      plans: [{
+        date: '2026-12-10', version: 2, created: '2026-12-10T06:00:00Z',
+        areas: { ESR16: [{ ...row('ESR16', '09:00', '15:00'), start: '2026-12-10T09:00:00Z', end: '2026-12-10T15:00:00Z' }] },
+      }],
+    }
+    const skFile = {
+      schema: 'openvfr.activation/1',
+      country: 'sk',
+      source: { name: 'LPS SR AUP/UUP', attribution: 'LPS SR AUP/UUP' },
+      plans: [{
+        date: '2026-12-10', version: 1, created: '2026-12-10T06:30:00Z',
+        areas: { LZTRA3: [{ ...row('LZTRA3', '08:00', '12:00', { activity: 'MIL' }), start: '2026-12-10T08:00:00Z', end: '2026-12-10T12:00:00Z' }] },
+      }],
+    }
+    const both = [...parseDailyUsePlans(seFile), ...parseDailyUsePlans(skFile)]
+    // Both countries' areas are active simultaneously
+    expect([...plannedActiveDesignators(both, NOW)].sort()).toEqual(['ESR16', 'LZTRA3'])
+    // Slovak popup uses only Slovak plan, never Swedish LFV plan
+    const skText = dailyUsePlanLines('LZTRA3 SLIAC', both, NOW)!
+    expect(skText).toContain('08:00Z–12:00Z (MIL)')
+    expect(skText).toContain('Source: LPS SR AUP/UUP.')
+    expect(skText).not.toContain('LFV')
+    // Swedish plan alone says nothing about Slovak areas
+    expect(dailyUsePlanLines('LZR24 MALACKY', parseDailyUsePlans(seFile), NOW)).toBeNull()
   })
 })

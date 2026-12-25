@@ -12,6 +12,7 @@
 
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from 'geojson'
 import { buildAirspaceIndex } from './notamMapLayers'
+import { REGION_ICAO_PREFIXES } from './notamRelevance'
 import { onTileManifestChanged } from './tileManifest'
 
 export interface DailyUsePlanRow {
@@ -135,10 +136,28 @@ export function loadDailyUsePlans(nowMs: number = Date.now()): Promise<DailyUseP
   return p
 }
 
-/** The designator an area's name starts with ("ESR22A VÄTTERN" -> "ESR22A"), or null for an area that is not a restricted / danger area. */
+const EURO_PREFIXES = [...new Set(Object.values(REGION_ICAO_PREFIXES).flat())].join('|')
+const AREA_DESIGNATOR_RE = new RegExp(
+  `^([A-Z]{2}[DR]\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})P\\d{1,4}[A-Z]?|[A-Z]{2}T[RS]A\\s?\\d{1,4}[A-Z]?)\\b`,
+  'i',
+)
+
+/**
+ * The designator an area's name starts with ("ESR22A VÄTTERN" -> "ESR22A",
+ * "LZR24 MALACKY" -> "LZR24", "LZTRA 3" -> "LZTRA3"), or null for an area
+ * that is not a restricted / danger / prohibited / TRA / TSA area.
+ */
 export function areaDesignator(name: string): string | null {
-  const m = /^(ES[DR]\d{1,3}[A-Z]?)\b/i.exec(name.trim())
-  return m ? m[1]!.toUpperCase() : null
+  const m = AREA_DESIGNATOR_RE.exec(name.trim())
+  return m ? m[1]!.toUpperCase().replace(/\s+/g, '') : null
+}
+
+function planMatchesDesignator(plan: DailyUsePlan, desig: string): boolean {
+  if (!plan.country) return true
+  const prefixes = REGION_ICAO_PREFIXES[plan.country.toLowerCase()]
+  if (!prefixes || prefixes.length === 0) return true
+  const p2 = desig.slice(0, 2).toUpperCase()
+  return prefixes.includes(p2)
 }
 
 const isTime = (raw: string): boolean => raw.includes(':')
@@ -179,6 +198,7 @@ export function dailyUsePlanLines(name: string, plans: readonly DailyUsePlan[], 
   const today = new Date(nowMs).toISOString().slice(0, 10)
   const byDate = new Map<string, DailyUsePlan>()
   for (const p of plans) {
+    if (!planMatchesDesignator(p, desig)) continue
     if (p.date < today) continue
     const prev = byDate.get(p.date)
     if (!prev || p.version > prev.version) byDate.set(p.date, p)
@@ -208,15 +228,22 @@ const SEASONAL_MS = 31 * 24 * 3600 * 1000
 export function plannedActiveDesignators(plans: readonly DailyUsePlan[], nowMs: number = Date.now()): Set<string> {
   const today = new Date(nowMs).toISOString().slice(0, 10)
   const out = new Set<string>()
-  const plan = plans.filter((p) => p.date === today).sort((a, b) => b.version - a.version)[0]
-  if (!plan) return out
-  for (const [desig, rows] of Object.entries(plan.areas)) {
-    for (const r of rows) {
-      if (STANDING_SECTION.test(r.section) || !r.start || !r.end) continue
-      const a = Date.parse(r.start)
-      const b = Date.parse(r.end)
-      if (b - a >= SEASONAL_MS) continue
-      if (a <= nowMs && nowMs <= b) { out.add(desig); break }
+  const latestByCountry = new Map<string, DailyUsePlan>()
+  for (const p of plans) {
+    if (p.date !== today) continue
+    const key = p.country || ''
+    const prev = latestByCountry.get(key)
+    if (!prev || p.version > prev.version) latestByCountry.set(key, p)
+  }
+  for (const plan of latestByCountry.values()) {
+    for (const [desig, rows] of Object.entries(plan.areas)) {
+      for (const r of rows) {
+        if (STANDING_SECTION.test(r.section) || !r.start || !r.end) continue
+        const a = Date.parse(r.start)
+        const b = Date.parse(r.end)
+        if (b - a >= SEASONAL_MS) continue
+        if (a <= nowMs && nowMs <= b) { out.add(desig); break }
+      }
     }
   }
   return out

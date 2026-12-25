@@ -54,6 +54,7 @@ import type { AircraftProfileDocType } from '../db/index'
 import type { RouteWeatherStation } from '../hooks/useWeatherAlongRoute'
 import { layoutWindRow, tickLabelsClearOfWindRow, type WindRowItem } from '@open-vfr/shared/windRow'
 import { useWindAloftAlongRoute } from '../hooks/useWindAloftAlongRoute'
+import { useWeatherCrossSection } from '../hooks/useWeatherCrossSection'
 import { LEG_UNLOCK_S } from '@open-vfr/shared/routeNavigation'
 import css from './VirtualRadar.module.css'
 import { loadSafetyCountryGeojson } from '@open-vfr/shared/countryData'
@@ -1007,6 +1008,8 @@ function VirtualRadar({
   // Zoom on the distance axis (1 = whole route fitted / minimum legible).
   const [zoom, setZoom]                   = useState(1)
   const [showWindAloft, setShowWindAloft] = usePersistedFlag('ovfr:vr:wind', true)
+  // GRAMET-style model cloud cover, 0 °C freezing level and icing risk (Open-Meteo pressure levels; off by default).
+  const [showWxProfile, setShowWxProfile] = usePersistedFlag('ovfr:vr:wx', false)
   // The MSA line (below-MSA stretches in red stay on either way).
   const [showMsa, setShowMsa] = usePersistedFlag('ovfr:vr:msa', true)
   // Obstacle labels (the short tip altitude / name beside each limiting obstacle); the symbols stay either way.
@@ -1420,6 +1423,8 @@ function VirtualRadar({
   // Not for a flight log: today's forecast says nothing about a past flight.
   const windOn = showWindAloft && !logMode
   const { columns: windAloft, status: windAloftStatus } = useWindAloftAlongRoute(waypoints, profile?.totalNm ?? 0, yMax, windOn)
+  const wxOn = showWxProfile && !logMode
+  const wxProfile = useWeatherCrossSection(waypoints, profile?.totalNm ?? 0, wxOn)
 
   const unitPerNm = nmToDisplay(1, units.distance)
   const layout = useMemo(() => (profile && wrapW > 0
@@ -1800,6 +1805,72 @@ function VirtualRadar({
           {xTicks.map((t) => <line key={`xg-${t.label}`} x1={L.xOf(t.nm)} y1={L.plotTop} x2={L.xOf(t.nm)} y2={L.plotBottom} />)}
         </g>
 
+        {/* ── GRAMET-style weather cross-section (clouds, icing risk, 0 °C isotherm) ── */}
+        {wxOn && wxProfile.length > 0 && (() => {
+          const halfWidths = wxProfile.map((c, i) => {
+            const left = i > 0 ? (c.distNm - wxProfile[i - 1]!.distNm) / 2 : (wxProfile.length > 1 ? (wxProfile[1]!.distNm - c.distNm) / 2 : L.totalNm / 2)
+            const right = i < wxProfile.length - 1 ? (wxProfile[i + 1]!.distNm - c.distNm) / 2 : left
+            return { leftNm: Math.max(0, c.distNm - left), rightNm: Math.min(L.totalNm, c.distNm + right) }
+          })
+          const fzlPts = wxProfile
+            .filter((c): c is typeof c & { freezingLevelFt: number } => c.freezingLevelFt != null)
+            .map((c) => ({ distNm: c.distNm, altFt: c.freezingLevelFt }))
+          const fzlPath = fzlPts.length >= 2 ? polylinePath(fzlPts, L.xOf, L.yOf) : ''
+          const fzlLabelPt = fzlPts.find((p) => p.altFt >= yMin && p.altFt <= yMax)
+          return (
+            <g clipPath="url(#plan-clip)" pointerEvents="none" aria-hidden="true">
+              {wxProfile.map((col, ci) => {
+                const span = halfWidths[ci]!
+                const x1 = L.xOf(span.leftNm)
+                const x2 = L.xOf(span.rightNm)
+                const w = Math.max(2, x2 - x1)
+                return col.clouds.map((b) => {
+                  if (b.upperFt < yMin || b.lowerFt > yMax) return null
+                  const topY = L.yOf(Math.min(yMax, b.upperFt))
+                  const botY = L.yOf(Math.max(yMin, b.lowerFt))
+                  const h = Math.max(2, botY - topY)
+                  const alpha = Math.min(0.42, 0.1 + (b.coverPct / 100) * 0.32)
+                  const isIce = b.icing !== 'none'
+                  const fill = isIce
+                    ? (b.icing === 'moderate' ? 'rgba(56,189,248,0.34)' : 'rgba(125,211,252,0.24)')
+                    : `rgba(226,232,240,${alpha.toFixed(2)})`
+                  return (
+                    <g key={`wx-c-${ci}-${b.hPa}`}>
+                      <rect
+                        x={x1} y={topY} width={w} height={h}
+                        fill={fill}
+                        stroke={isIce ? 'rgba(56,189,248,0.65)' : 'none'}
+                        strokeWidth={isIce ? 1 : 0}
+                        strokeDasharray={isIce ? '3 2' : undefined}
+                      />
+                      {isIce && w >= 28 && h >= 14 && (
+                        <text x={x1 + w / 2} y={topY + h / 2 + 3.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="#bae6fd" {...HALO}>
+                          {b.icing === 'moderate' ? 'ICE+' : 'ICE'}
+                        </text>
+                      )}
+                    </g>
+                  )
+                })
+              })}
+              {fzlPath && (
+                <>
+                  <path d={fzlPath} fill="none" stroke="rgba(0,0,0,0.5)" strokeWidth={3} strokeDasharray="6 4" />
+                  <path d={fzlPath} fill="none" stroke="#38bdf8" strokeWidth={1.6} strokeDasharray="6 4" />
+                </>
+              )}
+              {fzlLabelPt && (
+                <text
+                  x={Math.min(L.plotRight - 28, Math.max(L.plotLeft + 6, L.xOf(fzlLabelPt.distNm) + 4))}
+                  y={Math.max(L.plotTop + 12, L.yOf(fzlLabelPt.altFt) - 4)}
+                  fontSize={10} fontWeight={700} fill="#38bdf8" {...HALO}
+                >
+                  0°C
+                </text>
+              )}
+            </g>
+          )
+        })()}
+
         {/* ── Airspace bands + chips ────────────────────────────── */}
         {renderAirspace(profile.airspaceBands, L)}
 
@@ -2064,7 +2135,7 @@ function VirtualRadar({
         </text>
       </>
     )
-  }, [profile, layout, series, yMax, yMin, yTicks, xTicks, terrainPts, groundLinePts, terrainStops, weatherMarks, windRow, showWindAloft, showMsa, windAloft, showTraffic, trafficMarks, abeamNm, iconMarkup, visibleWaypointTicks, units.distance, dragging, obstacleMarks, landmarkMarks, poiMarks, unreached, legSpanList, phaseMarks, flownParts, logMode, windOn, flownSpeed, showSpeed, flownPlanned])
+  }, [profile, layout, series, yMax, yMin, yTicks, xTicks, terrainPts, groundLinePts, terrainStops, weatherMarks, windRow, showWindAloft, showMsa, windAloft, wxOn, wxProfile, showTraffic, trafficMarks, abeamNm, iconMarkup, visibleWaypointTicks, units.distance, dragging, obstacleMarks, landmarkMarks, poiMarks, unreached, legSpanList, phaseMarks, flownParts, logMode, windOn, flownSpeed, showSpeed, flownPlanned])
 
   if (!profile || !series || series.distNms.length === 0) {
     // A flight log shows its panel at once: building its profile (map data, terrain) takes a moment.
@@ -2233,6 +2304,7 @@ function VirtualRadar({
                 { id: 'msa', label: 'Minimum safe altitude', on: showMsa, set: setShowMsa, show: true },
                 { id: 'obst', label: 'Obstacle labels', on: showObstLabels, set: setShowObstLabels, show: true },
                 { id: 'wind', label: 'Winds aloft', on: showWindAloft, set: setShowWindAloft, show: !logMode },
+                { id: 'wx', label: 'Clouds & icing (0°C)', on: showWxProfile, set: setShowWxProfile, show: !logMode },
                 { id: 'gs', label: 'Ground speed', on: showSpeed, set: setShowSpeed, show: logMode },
                 { id: 'traffic', label: 'Traffic', on: showTraffic, set: setShowTraffic, show: !logMode && traffic !== undefined },
               ] as const).filter((it) => it.show).map((it) => (

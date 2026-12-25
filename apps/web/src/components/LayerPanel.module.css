@@ -125,6 +125,8 @@
 .groupUserWaypoints { --group-color: #facc15; } /* yellow — user-defined custom waypoints */
 .groupTraffic      { --group-color: #e2e8f0; } /* white/light — ADS-B traffic symbols */
 .groupWind         { --group-color: #38bdf8; } /* sky blue — matches windBarbIcons.ts's WIND_BARB_COLOR */
+.groupRadar        { --group-color: #0ea5e9; } /* precipitation blue — RainViewer radar */
+.groupAdvisories   { --group-color: #dc2626; } /* hazard red — SIGMET / AIRMET */
 .groupNotamCircles { --group-color: #e64980; } /* pink — ad-hoc NOTAM restricted/danger circles */
 .groupTerrainColor { --group-color: #d4a13d; } /* gold — terrain colour bands overlay */
 

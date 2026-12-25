@@ -236,7 +236,9 @@
     "./summitLayers": "./src/summitLayers.ts",
     "./contourStyle": "./src/contourStyle.ts",
     "./groundHere": "./src/groundHere.ts",
-    "./notamCoordinateFocus": "./src/notamCoordinateFocus.ts"
+    "./notamCoordinateFocus": "./src/notamCoordinateFocus.ts",
+    "./weatherAdvisories": "./src/weatherAdvisories.ts",
+    "./weatherCrossSection": "./src/weatherCrossSection.ts"
   },
   "devDependencies": {
     "@types/geojson": "^7946.0.16",

@@ -218,9 +218,11 @@ function bandColor(cls: string, type?: string): string {
     case 'GLDR':  return AC.gldrBorder
     case 'MODEL': return AC.modelBorder
     case 'PARA':  return AC.paraBorder
-    case 'NRA':   return AC.nraBorder
-    case 'LFA':   return AC.lfaBorder
-    default:      return AC.gBorder
+    case 'NRA':    return AC.nraBorder
+    case 'LFA':    return AC.lfaBorder
+    case 'SIGMET': return 'rgb(220, 38, 38)'
+    case 'AIRMET': return 'rgb(217, 119, 6)'
+    default:       return AC.gBorder
   }
 }
 

@@ -20,7 +20,7 @@
 # must not use a sink (Workbox is inlined into sw.js for this, inlineWorkboxRuntime).
 /*
   X-Robots-Tag: noindex, nofollow
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.openvfr.org https://tiles.openvfr.org https://status.openvfr.org https://cdn.jsdelivr.net https://server.arcgisonline.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types default ovfr-inert
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://api.openvfr.org https://tiles.openvfr.org https://status.openvfr.org https://cdn.jsdelivr.net https://server.arcgisonline.com https://tilecache.rainviewer.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types default ovfr-inert
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(self), camera=(), microphone=(), payment=()

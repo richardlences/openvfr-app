@@ -17,7 +17,7 @@ import { resolveSelectedCountries, type AvailableCountry } from '@open-vfr/share
 import { fetchWithRetry } from '@open-vfr/shared/fetchWithRetry'
 import { deviceRegionCode } from '@open-vfr/shared/countryList'
 import { versionedTileUrl, waitForTileManifest, onTileManifestChanged } from '@open-vfr/shared/tileManifest'
-import { TILES_BASE_URL } from './env'
+import { API_BASE_URL, TILES_BASE_URL } from './env'
 
 // Same keys as hooks/useCountries.ts.
 export const K_COUNTRIES_AVAILABLE = 'ovfr:countries:available'
@@ -40,15 +40,20 @@ configureCountryData({
 onTileManifestChanged(() => { invalidateCountryData(); invalidateDailyUsePlans() })
 onActiveCountriesChange(() => invalidateDailyUsePlans())
 
-// Daily Use Plan of each active country (optional file `<cc>-activation.json`; a country without a plan has none: only a 404 means
-// no plan, while transient network / server errors reject so loadDailyUsePlans keeps the last good plans).
+// Daily Use Plan of each active country: reads static `<cc>-activation.json` from the tile host first, falling back to the
+// live `/api/activation/<cc>` endpoint (e.g. Slovakia LPS SR AUP/UUP) when the static file is not published (404). Only a 404
+// on both means no plan; transient network / server errors reject so loadDailyUsePlans keeps the last good plans.
 configureDailyUsePlans(async () => {
   const files = await Promise.all(getActiveCountries().map(async (cc) => {
     const url = await countryFileUrlReady(`${cc}-activation.json`)
     const res = await fetchWithRetry(url, { credentials: 'same-origin' })
-    if (res.status === 404) return null
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
-    return await res.json() as unknown
+    if (res.ok) return await res.json() as unknown
+    if (res.status !== 404) throw new Error(`HTTP ${res.status} for ${url}`)
+    const liveUrl = `${API_BASE_URL}/api/activation/${encodeURIComponent(cc)}`
+    const liveRes = await fetchWithRetry(liveUrl, { credentials: 'same-origin' })
+    if (liveRes.status === 404) return null
+    if (!liveRes.ok) throw new Error(`HTTP ${liveRes.status} for ${liveUrl}`)
+    return await liveRes.json() as unknown
   }))
   return files.filter((f): f is NonNullable<typeof f> => f != null)
 })

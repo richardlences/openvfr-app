@@ -58,7 +58,7 @@ export const ATTRIBUTION_SOURCES: readonly AttributionSource[] = [
   { name: 'Land Steiermark', note: 'Luftfahrthindernisse Steiermark: heights, positions and elevations of masts and wind turbines in Styria (CC BY 4.0)', url: 'https://www.data.gv.at/katalog/datasets/e0993e81-595f-446a-8660-6277d7d67fed' },
   { name: 'Land Vorarlberg', note: 'Punktf\u00f6rmige Flughindernisse Vorarlberg: heights, positions and elevations of masts in Vorarlberg (CC BY 4.0)', url: 'https://www.data.gv.at/katalog/datasets/c101098d-c726-4cab-8f05-c4a09ccb2ccb' },
   { name: 'Austro Control', note: 'Austria: the AIP (aerodrome information, frequencies, circuits, routes) and the obstacle data set (heights, positions and elevations of wind turbines, masts and towers). © Austro Control GmbH, CC BY 4.0', url: 'https://www.austrocontrol.at/en/pilots/pre-flight_preparation/aim_products/obstacle_data_set_icao' },
-  { name: 'LPS SR \u00b7 AIS Slovakia', note: 'Slovakia: eAIP Slovakia aerodrome charts (AD 2), Area 1 air navigation obstacles (ENR 5.4), and VFR Manual traffic circuits and aerodrome sheets (\u00a9 LPS SR, \u0161. p.)', url: 'https://aim.lps.sk/web/' },
+  { name: 'LPS SR \u00b7 AIS Slovakia', note: 'Slovakia: eAIP Slovakia aerodrome charts (AD 2), Area 1 air navigation obstacles (ENR 5.4), VFR Manual traffic circuits and aerodrome sheets, and live AUP/UUP airspace activation (\u00a9 LPS SR, \u0161. p.)', url: 'https://aim.lps.sk/web/' },
   { name: 'Naviair · VFR Flight Guide Denmark', note: 'Aerodrome information, frequencies, circuits and routes in Denmark (© Naviair / Trafikstyrelsen; the source is shown with each value)', url: 'https://aim.naviair.dk/' },
   { name: 'DFS · AIP VFR Germany', note: 'Aerodrome information, frequencies, circuits and routes in Germany, read from the AIP VFR and its visual charts (© DFS Deutsche Flugsicherung; the source is shown with each value)', url: 'https://aip.dfs.de/basicVFR/' },
   { name: 'LFV', note: 'En-route obstacle data in Sweden (heights and elevations of masts, towers, chimneys) and temporary restricted/danger areas set up by AIP supplements (CC BY 4.0 as published for LFV\u2019s open geodata services), the Daily Use Plan of planned activity in restricted and danger areas (published by LFV AMC Sweden, source named as LFV), and the aerodrome and airspace information of eAIP Sweden (\u00a9 LFV)', url: 'https://daim.lfv.se/echarts/dronechart/API/' },
@@ -70,7 +70,8 @@ export const ATTRIBUTION_SOURCES: readonly AttributionSource[] = [
   { name: 'OpenSky Network', note: 'Live air traffic (ADS-B)', url: 'https://opensky-network.org/' },
   { name: 'Open Glider Network', note: 'Live glider / FLARM traffic (ODbL)', url: 'https://www.glidernet.org/' },
   { name: 'FAA NOTAM Management Service', note: 'NOTAMs and NOTAM areas', url: 'https://www.faa.gov/air_traffic/publications/atpubs/notam_html/' },
-  { name: 'aviationweather.gov (NOAA)', note: 'METAR and TAF', url: 'https://aviationweather.gov/' },
+  { name: 'aviationweather.gov (NOAA)', note: 'METAR, TAF, SIGMET and AIRMET advisories', url: 'https://aviationweather.gov/' },
+  { name: 'RainViewer', note: 'Live precipitation radar tile overlay', url: 'https://www.rainviewer.com/' },
   { name: 'OpenTopoData \u00b7 EU-DEM v1.1', note: 'Terrain along the route (vertical profile, MSA, ground elevation). EU-DEM: Copernicus Land Monitoring Service, produced with funding by the European Union', url: 'https://www.opentopodata.org/datasets/eudem/' },
   { name: 'Open-Meteo', note: 'Weather data by Open-Meteo.com \u2014 model wind on the map, winds aloft, forecast wind (CC BY 4.0)', url: 'https://open-meteo.com/' },
 ]

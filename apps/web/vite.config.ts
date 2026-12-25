@@ -351,6 +351,11 @@ export default defineConfig({
         target: DEV_API_TARGET || 'http://localhost:5200',
         changeOrigin: true,
       },
+      '/api/activation': {
+        ...devApiOrigin,
+        target: DEV_API_TARGET || 'http://localhost:5200',
+        changeOrigin: true,
+      },
       // Official chart documents (experimental, see src/utils/charts.ts).
       '/api/charts': {
         ...devApiOrigin,
