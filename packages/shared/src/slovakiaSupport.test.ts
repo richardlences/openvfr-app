@@ -10,6 +10,10 @@ import { regionFromLocale } from './countryList'
 import { geoidHeightM } from './geoid'
 import { parseChartsIndex } from './chartsIndex'
 import { ATTRIBUTION_SOURCES } from './attributionSources'
+import {
+  circuitEndGroups, directionFeatures, isBothWaysLoop, localInfo, parseAerodromeDetails,
+} from './aerodromeDetails'
+import { buildDetailsMapData } from './aerodromeDetailsStyle'
 
 describe('Slovakia (sk / LZBB) support', () => {
   it('is registered as a supported European region with LZ ICAO prefix', () => {
@@ -88,5 +92,66 @@ describe('Slovakia (sk / LZBB) support', () => {
     expect(parsed!.country).toBe('sk')
     expect(parsed!.aerodromes['LZIB']?.charts[0]?.kind).toBe('VAC')
     expect(ATTRIBUTION_SOURCES.some(s => s.url === 'https://aim.lps.sk/web/')).toBe(true)
+  })
+
+  it('parses Slovak VFR Manual traffic circuits and builds both-ways direction overlays', () => {
+    const loop = [[18.58, 48.76], [18.60, 48.77], [18.61, 48.76], [18.59, 48.75], [18.58, 48.76]]
+    const details = parseAerodromeDetails({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: loop },
+          properties: {
+            icao: 'LZPE',
+            kind: 'circuit_leg',
+            name: 'Traffic circuit powered \u2014 RWY 04R RH \u00b7 RWY 22L LH',
+            rwys: '|04R|22L|',
+            oneWay: false,
+            geometry_quality: 'exact',
+            provenance: { source_name: 'LPS SR \u00b7 VFR Manual Slovakia', source_url: 'https://gis.lps.sk/vfrm/index.html', method: 'gis_vfrm' },
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: loop },
+          properties: {
+            icao: 'LZPE',
+            kind: 'circuit_leg',
+            name: 'Traffic circuit (vetronovy okruh) \u2014 RWY 04L LH \u00b7 RWY 22R RH',
+            rwys: '|04L|22R|',
+            oneWay: false,
+            aircraft: 'glider',
+            geometry_quality: 'exact',
+            provenance: { source_name: 'LPS SR \u00b7 VFR Manual Slovakia', source_url: 'https://gis.lps.sk/vfrm/index.html', method: 'gis_vfrm' },
+          },
+        },
+      ],
+    })
+    expect(details).not.toBeNull()
+    expect(details!.features).toHaveLength(2)
+    expect(isBothWaysLoop(details!.features[0]!)).toBe(true)
+    expect(isBothWaysLoop(details!.features[1]!)).toBe(true)
+    expect(details!.features[1]!.properties.aircraft).toBe('glider')
+
+    // Each both-ways loop generates 2 oriented direction-chevron overlays (one per runway end)
+    const dirs = directionFeatures(details!.features)
+    expect(dirs.map(d => d.properties.rwys)).toEqual(['|04R|', '|22L|', '|04L|', '|22R|'])
+
+    const info = localInfo({
+      circuits: [
+        { runway: '04R', direction: 'right', altitude_ft: null, altitude_ref: null, aircraft: null },
+        { runway: '22L', direction: 'left', altitude_ft: null, altitude_ref: null, aircraft: null },
+        { runway: '04L', direction: 'left', altitude_ft: null, altitude_ref: null, aircraft: 'glider' },
+        { runway: '22R', direction: 'right', altitude_ft: null, altitude_ref: null, aircraft: 'glider' },
+      ],
+      provenance: { circuits: { source_name: 'LPS SR \u00b7 VFR Manual Slovakia', source_url: 'https://gis.lps.sk/vfrm/index.html' } },
+    })
+    const groups = circuitEndGroups(info.circuits)
+    expect(groups.ends.map(e => e.runway)).toEqual(['04L', '04R', '22L', '22R'])
+    expect(groups.ends.find(e => e.runway === '04L')!.entries[0]!.who).toBe('glider')
+
+    const mapData = buildDetailsMapData(details!.features, [])
+    expect(mapData.features.length).toBeGreaterThanOrEqual(6)
   })
 })

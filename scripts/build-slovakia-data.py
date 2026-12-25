@@ -11,7 +11,12 @@ Sources (all public, no paid credentials required):
      - ENR 5.4 Area 1 Air Navigation Obstacles (>= 100 m AGL) -> sk-obstacles.geojson
      - AD 2 aerodrome charts (LZIB, LZKZ, LZPP, LZTT, LZZI)  -> sk-charts.public.json,
                                                                  sk-charts.preview.json
-  3. OpenAIP Core API (optional, set OPENAIP_API_KEY, CC BY-NC 4.0):
+  3. LPS SR VFR Manual Slovakia GIS (https://gis.lps.sk/vfrm/, © LPS SR, š. p.):
+     - Official aerodrome traffic circuits (23 VFR airfields) -> sk-aerodrome-details.geojson,
+       sk-aerodrome-details.preview.geojson, and `circuits` + `provenance` on
+       sk-aerodromes.geojson / sk-aerodromes.preview.geojson
+     - Official VFR Manual aerodrome chart PDFs               -> merged into sk-charts.*.json
+  4. OpenAIP Core API (optional, set OPENAIP_API_KEY, CC BY-NC 4.0):
      https://api.core.openaip.net/api/obstacles?country=SK
      -> merged with LPS SR ENR 5.4 obstacles (deduped within 100 m)
 
@@ -58,6 +63,20 @@ BROWSER_UA = (
 )
 LPS_AIP_INDEX_URL = "https://aim.lps.sk/web/index.php?fn=200&lng=en"
 LPS_SOURCE_URL = "https://aim.lps.sk/web/"
+LPS_VFRM_URL = "https://gis.lps.sk/vfrm/index.html"
+LPS_VFRM_LINES_URL = (
+    "https://gis.lps.sk/server/rest/services/VFRM/VFRM_popup/MapServer/6/query"
+    "?where=subtype%3D4&outFields=*&outSR=4326&f=geojson"
+)
+LPS_VFRM_ADHP_URL = (
+    "https://gis.lps.sk/server/rest/services/VFRM/VFRM_popup/MapServer/1/query"
+    "?where=1%3D1&outFields=IDENT_TXT,ICAO_TXT,NAME_TXT,PDF_link_EN&returnGeometry=false&f=json"
+)
+VFRM_NAME_TO_ICAO = {
+    "Dobrá Niva": "LZDN",
+    "Dobra Niva": "LZDN",
+    "Kvetoslavov": "LZKV",
+}
 FT_PER_M = 3.280839895013123
 
 
@@ -1041,13 +1060,299 @@ def fetch_lps_charts_index(eaip_base: str, effective_date: str) -> dict[str, Any
         "country": COUNTRY_CODE,
         "cycle": effective_date,
         "source": {
-            "name": "LPS SR · eAIP Slovakia",
+            "name": "LPS SR · eAIP & VFR Manual Slovakia",
             "url": LPS_SOURCE_URL,
             "attribution": "© LPS SR, š. p.",
         },
         "display": {"document": True, "overlay": False},
         "aerodromes": aerodromes,
     }
+
+
+# ── 2b. LPS SR VFR Manual Slovakia — Official Aerodrome Traffic Circuits ─────
+
+
+def _circuit_aircraft_group(desc: str, nazov: str) -> str | None:
+    """Map LPS SR Slovak circuit description to OpenVFR aircraft group."""
+    text = f"{desc} {nazov}".lower()
+    if any(k in text for k in ("bezmotor", "vetron", "vetroň", "glider")):
+        return "glider"
+    if any(k in text for k in ("motor", "powered")):
+        return "powered"
+    if any(k in text for k in ("ultralight", "ull")):
+        return "ultralight"
+    if any(k in text for k in ("heli", "vrtul")):
+        return "helicopter"
+    return None
+
+
+def _signed_area_ccw(coords: list[list[float]]) -> float:
+    """Shoelace signed area in lon/lat; positive = counter-clockwise (LH)."""
+    n = len(coords)
+    if n < 3:
+        return 0.0
+    return (
+        sum(
+            coords[i][0] * coords[(i + 1) % n][1] - coords[(i + 1) % n][0] * coords[i][1]
+            for i in range(n)
+        )
+        * 0.5
+    )
+
+
+def _select_runways_for_circuit(runways: list[dict[str, Any]], aircraft: str | None) -> list[dict[str, Any]]:
+    """Select runways matching the circuit's aircraft category (gliders -> grass, powered -> paved when both exist)."""
+    with_thr = [
+        rw
+        for rw in runways
+        if len(rw.get("thresholds") or []) >= 2
+        and all("lat" in t and "lon" in t for t in (rw.get("thresholds") or [])[:2])
+    ]
+    if not with_thr:
+        return []
+    grass = [rw for rw in with_thr if str(rw.get("surface") or "").upper() in ("GRASS", "TURF", "UNPAVED")]
+    paved = [rw for rw in with_thr if str(rw.get("surface") or "").upper() in ("ASPH", "CONC")]
+    if aircraft == "glider" and grass:
+        return grass
+    if aircraft == "powered" and paved:
+        return paved
+    return with_thr
+
+
+def _derive_runway_hands(
+    coords: list[list[float]], runways: list[dict[str, Any]]
+) -> list[tuple[str, str, str, str]]:
+    """
+    Determine (end0, hand0, end1, hand1) for each runway from the circuit centroid's
+    side relative to the runway centerline (cross product of take-off vector and
+    midpoint->centroid vector).
+    """
+    cx = sum(c[0] for c in coords) / len(coords)
+    cy = sum(c[1] for c in coords) / len(coords)
+    kx = math.cos(math.radians(cy))
+    out: list[tuple[str, str, str, str]] = []
+    for rw in runways:
+        t0, t1 = rw["thresholds"][0], rw["thresholds"][1]
+        ux = (t1["lon"] - t0["lon"]) * kx
+        uy = t1["lat"] - t0["lat"]
+        mx = (t0["lon"] + t1["lon"]) * 0.5
+        my = (t0["lat"] + t1["lat"]) * 0.5
+        dx = (cx - mx) * kx
+        dy = cy - my
+        cross = ux * dy - uy * dx
+        d0 = str(t0["designator"]).strip().upper()
+        d1 = str(t1["designator"]).strip().upper()
+        if not d0 or not d1:
+            continue
+        if cross >= 0:
+            out.append((d0, "left", d1, "right"))
+        else:
+            out.append((d0, "right", d1, "left"))
+    return out
+
+
+def fetch_lps_vfrm_circuits(
+    aerodromes_fc: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """
+    Fetch official Slovak aerodrome traffic circuits from LPS SR VFR Manual GIS
+    (VFRM_popup/MapServer/6, subtype=4), build OpenVFR `sk-aerodrome-details.geojson`
+    features, and derive structured `circuits` rows per aerodrome ICAO.
+    """
+    print(f"[vfrm] Fetching official Slovak traffic circuits: {LPS_VFRM_LINES_URL}")
+    raw = http_get(LPS_VFRM_LINES_URL, headers={"User-Agent": BROWSER_UA}, timeout=30)
+    gj = json.loads(raw.decode("utf-8"))
+    features = gj.get("features") or []
+
+    ad_by_icao: dict[str, dict[str, Any]] = {
+        f["properties"]["icao"]: f for f in aerodromes_fc["features"] if f["properties"].get("icao")
+    }
+    prov = {
+        "source_name": "LPS SR · VFR Manual Slovakia",
+        "source_url": LPS_VFRM_URL,
+        "method": "gis_vfrm",
+    }
+
+    detail_features: list[dict[str, Any]] = []
+    circuits_by_icao: dict[str, list[dict[str, Any]]] = {}
+    seen_geom: set[tuple[str, float, float, int]] = set()
+
+    for feat in features:
+        geom = feat.get("geometry") or {}
+        if geom.get("type") != "LineString":
+            continue
+        raw_coords = geom.get("coordinates") or []
+        if len(raw_coords) < 2:
+            continue
+        coords = [[round(float(c[0]), 6), round(float(c[1]), 6)] for c in raw_coords]
+        p = feat.get("properties") or {}
+        ad_raw = str(p.get("AD") or "").strip()
+        desc = str(p.get("description") or "").strip()
+        nazov = str(p.get("nazov") or "").strip()
+        remark = str(p.get("remark") or "").strip()
+        if remark.lower() in ("<null>", "none"):
+            remark = ""
+
+        # Resolve aerodrome ICAO (exact match, known Slovak name map, or nearest within 5 km)
+        icao = VFRM_NAME_TO_ICAO.get(ad_raw, ad_raw.upper())
+        if icao not in ad_by_icao:
+            cx = sum(c[0] for c in coords) / len(coords)
+            cy = sum(c[1] for c in coords) / len(coords)
+            nearest_icao: str | None = None
+            nearest_d = 5000.0
+            for cand_icao, cand_feat in ad_by_icao.items():
+                alon, alat = cand_feat["geometry"]["coordinates"]
+                d = dist_m(cy, cx, alat, alon)
+                if d < nearest_d:
+                    nearest_d = d
+                    nearest_icao = cand_icao
+            if not nearest_icao:
+                continue
+            icao = nearest_icao
+
+        # Deduplicate identical geometries published twice in VFRM GIS (e.g. LZNZ, LZKC)
+        cx = sum(c[0] for c in coords) / len(coords)
+        cy = sum(c[1] for c in coords) / len(coords)
+        dedup_key = (icao, round(cx, 4), round(cy, 4), len(coords))
+        if dedup_key in seen_geom:
+            continue
+        seen_geom.add(dedup_key)
+
+        # Holding loop (e.g. LZDV): emit as OpenVFR holding point with orbit direction
+        if desc.lower() == "holding":
+            direction = "left" if _signed_area_ccw(coords) > 0 else "right"
+            detail_features.append(
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Point", "coordinates": [round(cx, 6), round(cy, 6)]},
+                    "properties": {
+                        "icao": icao,
+                        "kind": "holding",
+                        "name": nazov or "Holding",
+                        "direction": direction,
+                        "geometry_quality": "exact",
+                        "provenance": prov,
+                    },
+                }
+            )
+            continue
+
+        aircraft = _circuit_aircraft_group(desc, nazov)
+        ad_feat = ad_by_icao[icao]
+        matched_rwys = _select_runways_for_circuit(ad_feat["properties"].get("runways") or [], aircraft)
+        hands = _derive_runway_hands(coords, matched_rwys)
+
+        # Check whether the LineString is a closed loop (~150 m tolerance, matching OpenVFR's isBothWaysLoop)
+        gap = math.hypot(coords[0][0] - coords[-1][0], coords[0][1] - coords[-1][1])
+        is_closed = len(coords) >= 4 and gap <= 0.002
+        if is_closed and coords[0] != coords[-1]:
+            coords.append(coords[0])
+
+        # Build OpenVFR-compatible circuit name ("Traffic circuit ... — RWY 04R RH · RWY 22L LH")
+        rwy_ends: list[str] = []
+        hand_parts: list[str] = []
+        for d0, h0, d1, h1 in hands:
+            if d0 not in rwy_ends:
+                rwy_ends.append(d0)
+            if d1 not in rwy_ends:
+                rwy_ends.append(d1)
+        if hands:
+            d0, h0, d1, h1 = hands[0]
+            hand_parts.append(f"RWY {d0} {'LH' if h0 == 'left' else 'RH'}")
+            hand_parts.append(f"RWY {d1} {'LH' if h1 == 'left' else 'RH'}")
+
+        label_prefix = ""
+        if nazov:
+            label_prefix = f"Traffic circuit ({nazov})"
+        elif aircraft == "glider":
+            label_prefix = "Traffic circuit gliders"
+        elif aircraft == "powered":
+            label_prefix = "Traffic circuit powered"
+        if hand_parts:
+            rwy_str = " \u00b7 ".join(hand_parts)
+            name = f"{label_prefix} \u2014 {rwy_str}" if label_prefix else rwy_str
+        else:
+            name = label_prefix or "Traffic circuit"
+
+        props: dict[str, Any] = {
+            "icao": icao,
+            "kind": "circuit_leg",
+            "name": name,
+            "oneWay": False,
+            "geometry_quality": "exact",
+            "provenance": prov,
+        }
+        if rwy_ends:
+            # OpenVFR expects "|04|22|" matching /^\|([0-9]{2}[LRC]?\|)+$/
+            valid_ends = [e for e in rwy_ends if re.match(r"^[0-9]{2}[LRC]?$", e)]
+            if valid_ends:
+                props["rwys"] = "|" + "|".join(valid_ends) + "|"
+        if aircraft and aircraft != "powered":
+            props["aircraft"] = aircraft
+        if remark and remark.lower() != "obojsmerny":
+            props["remarks"] = remark
+
+        detail_features.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": coords},
+                "properties": props,
+            }
+        )
+
+        # Populate aerodrome card `circuits` entries
+        ad_circuits = circuits_by_icao.setdefault(icao, [])
+        for d0, h0, d1, h1 in hands:
+            for rwy_end, direction in ((d0, h0), (d1, h1)):
+                entry = {
+                    "runway": rwy_end,
+                    "direction": direction,
+                    "altitude_ft": None,
+                    "altitude_ref": None,
+                    "aircraft": aircraft if aircraft and aircraft != "powered" else None,
+                }
+                if entry not in ad_circuits:
+                    ad_circuits.append(entry)
+
+    print(
+        f"[vfrm] Built {len(detail_features)} circuit/holding features across "
+        f"{len(circuits_by_icao)} Slovak aerodromes"
+    )
+    return {"type": "FeatureCollection", "features": detail_features}, circuits_by_icao
+
+
+def merge_lps_vfrm_charts(charts_index: dict[str, Any], effective_date: str) -> int:
+    """Merge official LPS SR VFR Manual aerodrome PDF sheets (gis.lps.sk) into charts_index."""
+    print(f"[vfrm] Fetching VFR Manual aerodrome PDF links: {LPS_VFRM_ADHP_URL}")
+    raw = http_get(LPS_VFRM_ADHP_URL, headers={"User-Agent": BROWSER_UA}, timeout=20)
+    data = json.loads(raw.decode("utf-8"))
+    added = 0
+    for feat in data.get("features") or []:
+        a = feat.get("attributes") or {}
+        icao = str(a.get("ICAO_TXT") or a.get("IDENT_TXT") or "").strip().upper()
+        name = str(a.get("NAME_TXT") or icao).strip()
+        pdf_en = str(a.get("PDF_link_EN") or "").strip()
+        if not re.match(r"^[A-Z]{4}$", icao) or not pdf_en.startswith("https://") or not pdf_en.lower().endswith(".pdf"):
+            continue
+        ad_entry = charts_index["aerodromes"].setdefault(
+            icao, {"name": name, "info_url": LPS_VFRM_URL, "charts": []}
+        )
+        if any(c.get("url") == pdf_en for c in ad_entry["charts"]):
+            continue
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(urllib.parse.urlparse(pdf_en).path).stem).strip("_")
+        ad_entry["charts"].append(
+            {
+                "id": f"{slug}_{effective_date.replace('-', '')}"[:64],
+                "key": f"{icao}-{slug}"[:120],
+                "title": "VFR Manual Aerodrome Sheet (EN)",
+                "kind": "VAC",
+                "url": pdf_en,
+                "effective": effective_date,
+            }
+        )
+        added += 1
+    print(f"[vfrm] Merged {added} VFR Manual aerodrome PDF sheets into charts index")
+    return added
 
 
 # ── 3. Manifest & Search Index Updates ───────────────────────────────────────
@@ -1152,6 +1457,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ofmx-zip", type=Path, help="Use a local ofmx_lz.zip instead of downloading from OFM")
     parser.add_argument("--skip-eaip", action="store_true", help="Skip fetching LPS SR eAIP obstacles and charts")
     parser.add_argument(
+        "--skip-vfrm",
+        action="store_true",
+        help="Skip fetching LPS SR VFR Manual traffic circuits and VFR aerodrome PDF sheets",
+    )
+    parser.add_argument(
         "--openaip-key",
         default=os.environ.get("OPENAIP_API_KEY", ""),
         help="Optional OpenAIP API key to merge additional SK obstacles",
@@ -1173,6 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
     # 2. Obstacles & official charts from LPS SR eAIP (+ optional OpenAIP)
     lps_obstacles: list[dict[str, Any]] = []
     charts_index: dict[str, Any] | None = None
+    eff_date = datetime.date.today().isoformat()
     if not args.skip_eaip:
         try:
             eaip_base, eff_date = discover_active_lps_eaip()
@@ -1181,6 +1492,38 @@ def main(argv: list[str] | None = None) -> int:
             charts_index = fetch_lps_charts_index(eaip_base, eff_date)
         except Exception as exc:
             print(f"[eaip] Warning: LPS SR eAIP fetch failed ({exc}); continuing with OFMX data", file=sys.stderr)
+
+    # 2b. Official aerodrome traffic circuits & VFR sheets from LPS SR VFR Manual GIS
+    aerodrome_details_fc: dict[str, Any] | None = None
+    if not args.skip_vfrm:
+        try:
+            aerodrome_details_fc, circuits_by_icao = fetch_lps_vfrm_circuits(datasets["aerodromes"])
+            vfrm_prov = {
+                "source_name": "LPS SR · VFR Manual Slovakia",
+                "source_url": LPS_VFRM_URL,
+                "method": "gis_vfrm",
+            }
+            for ad_feat in datasets["aerodromes"]["features"]:
+                icao = ad_feat["properties"].get("icao")
+                if icao and icao in circuits_by_icao:
+                    ad_feat["properties"]["circuits"] = circuits_by_icao[icao]
+                    ad_feat["properties"].setdefault("provenance", {})["circuits"] = vfrm_prov
+            if charts_index is None:
+                charts_index = {
+                    "schema": "openvfr.charts/1",
+                    "country": COUNTRY_CODE,
+                    "cycle": eff_date,
+                    "source": {
+                        "name": "LPS SR · VFR Manual Slovakia",
+                        "url": LPS_VFRM_URL,
+                        "attribution": "© LPS SR, š. p.",
+                    },
+                    "display": {"document": True, "overlay": False},
+                    "aerodromes": {},
+                }
+            merge_lps_vfrm_charts(charts_index, eff_date)
+        except Exception as exc:
+            print(f"[vfrm] Warning: LPS SR VFR Manual fetch failed ({exc}); continuing without circuits", file=sys.stderr)
 
     openaip_obstacles: list[dict[str, Any]] = []
     if args.openaip_key:
@@ -1212,6 +1555,18 @@ def main(argv: list[str] | None = None) -> int:
         file_meta[fname] = (size, sha)
         dataset_counts[ds_id] = len(payload["features"])
         print(f"[write] {fname}: {len(payload['features'])} features ({size:,} bytes)")
+
+    # Write curated preview copy of aerodromes and aerodrome traffic-circuit details
+    ad_prev = f"{COUNTRY_CODE}-aerodromes.preview.geojson"
+    size, sha = write_json_atomic(out_dir / ad_prev, datasets["aerodromes"])
+    file_meta[ad_prev] = (size, sha)
+
+    if aerodrome_details_fc is not None:
+        for suffix in ("aerodrome-details.geojson", "aerodrome-details.preview.geojson"):
+            fname = f"{COUNTRY_CODE}-{suffix}"
+            size, sha = write_json_atomic(out_dir / fname, aerodrome_details_fc)
+            file_meta[fname] = (size, sha)
+            print(f"[write] {fname}: {len(aerodrome_details_fc['features'])} features ({size:,} bytes)")
 
     if charts_index is not None:
         for suffix in ("charts.public.json", "charts.preview.json"):
