@@ -25,6 +25,9 @@ export interface ProfileChartLayout {
   yMax: number
   /** Altitude at the plot bottom (0 unless the ground is high). */
   yMin: number
+  /** Plot width at zoom 1, and the zoom really applied: `zoom` may ask for more than the limits allow. */
+  basePlotW: number
+  zoom: number
   /** NM along the route -> px from the content's left edge. */
   xOf: (distNm: number) => number
   /** Feet AMSL -> px from the top. */
@@ -36,9 +39,9 @@ export interface ProfileChartLayout {
 /** Most px per NM the zoom may reach (about 1 NM per 3 cm on a phone). */
 export const MAX_PROFILE_PX_PER_NM = 120
 
-/** Zoom factor limits: 1 (fit / minimum legible) up to MAX_PROFILE_PX_PER_NM. */
-export function clampProfileZoom(zoom: number, basePlotW: number, totalNm: number): number {
-  const max = basePlotW > 0 && totalNm > 0 ? Math.max(1, (MAX_PROFILE_PX_PER_NM * totalNm) / basePlotW) : 1
+/** Zoom factor limits: 1 (fit / minimum legible) up to MAX_PROFILE_PX_PER_NM, and not wider than `maxPlotW`. */
+export function clampProfileZoom(zoom: number, basePlotW: number, totalNm: number, maxPlotW = Infinity): number {
+  const max = basePlotW > 0 && totalNm > 0 ? Math.max(1, Math.min(MAX_PROFILE_PX_PER_NM * totalNm, maxPlotW) / basePlotW) : 1
   if (!Number.isFinite(zoom)) return 1
   return Math.max(1, Math.min(max, zoom))
 }
@@ -59,6 +62,18 @@ export function scrollAfterZoom(o: {
   return Math.max(0, Math.min(maxScroll, next))
 }
 
+/** Largest chart bitmap: well under the 100 MB Android refuses, because several of these layers are in memory at once. */
+export const MAX_CHART_BITMAP_BYTES = 64_000_000
+/**
+ * Widest plot (dp) that a chart drawn as ONE bitmap may have. react-native-svg does that on Android, the part scrolled out of view
+ * included, and Android throws on a bitmap over 100 MB ("trying to draw too large bitmap"): a route of some hundred NM, or a shorter
+ * one zoomed in, crashed the app, and at every start after it, because the route is stored.
+ */
+export function maxBitmapPlotW(chartH: number, pixelRatio: number, marginW: number): number {
+  const px = MAX_CHART_BITMAP_BYTES / 4 / Math.max(1, chartH * pixelRatio)
+  return Math.max(0, Math.floor(px / Math.max(1, pixelRatio)) - marginW)
+}
+
 /**
  * Plot geometry for a route of `totalNm` drawn into a viewport `viewportW` px
  * wide. The plot never gets narrower than `minPxPerNm` per NM: a long route
@@ -76,12 +91,16 @@ export function profileChartLayout(o: {
   minPxPerNm: number
   /** User zoom on the distance axis, 1 = the base width (default). */
   zoom?: number
+  /** The plot is never wider than this, whatever the route and the zoom (maxBitmapPlotW); the panel's own width always fits. */
+  maxPlotW?: number
 }): ProfileChartLayout {
   const { viewportW, height, margin: m, totalNm, yMax, minPxPerNm } = o
   const yMin = Math.max(0, Math.min(o.yMin ?? 0, yMax - 1))
   const availablePlotW = Math.max(0, viewportW - m.left - m.right)
-  const basePlotW = Math.max(availablePlotW, totalNm * minPxPerNm)
-  const plotW = basePlotW * clampProfileZoom(o.zoom ?? 1, basePlotW, totalNm)
+  const maxPlotW = Math.max(availablePlotW, o.maxPlotW ?? Infinity)
+  const basePlotW = Math.max(availablePlotW, Math.min(totalNm * minPxPerNm, maxPlotW))
+  const zoom = clampProfileZoom(o.zoom ?? 1, basePlotW, totalNm, maxPlotW)
+  const plotW = basePlotW * zoom
   const plotH = Math.max(0, height - m.top - m.bottom)
   const contentW = plotW + m.left + m.right
   const plotLeft = m.left
@@ -91,7 +110,7 @@ export function profileChartLayout(o: {
     contentW, plotW, plotH, plotLeft, plotTop, plotBottom,
     plotRight: plotLeft + plotW,
     scrollable: contentW > viewportW + 0.5,
-    totalNm, yMax, yMin,
+    totalNm, yMax, yMin, basePlotW, zoom,
     xOf: (distNm) => plotLeft + (totalNm > 0 ? (distNm / totalNm) * plotW : 0),
     yOf: (altFt) => plotBottom - (yMax > 0 ? ((altFt - yMin) / (yMax - yMin)) * plotH : 0),
     nmAtX: (px) => (plotW > 0 ? Math.max(0, Math.min(totalNm, ((px - plotLeft) / plotW) * totalNm)) : 0),
@@ -248,30 +267,55 @@ export function nearestSampleIndex(distNms: readonly number[], distNm: number): 
 
 // ── Obstacle / landmark symbols ────────────────────────────────────────────
 
+/** Room (px) between two symbols. */
+export const GROUND_SYMBOL_GAP_PX = 2
+/** A landmark that only gives way to a `reserved` symbol joins a group at most this far away (px), else it is drawn after all. */
+const JOIN_MAX_PX = 40
+
 /**
- * Greedy declutter of the profile's ground symbols (obstacles and landmarks together, by their real drawn width):
- * returns the ids drawn as full symbols; the rest are drawn as small dots, so nothing disappears but a dense field (a
- * city, a wind farm) does not become a thicket of overlapping pictures. `always` symbols (the obstacle that sets the
- * MSA) are kept whatever they overlap; then higher priority wins a slot first, ties go left to right. A symbol is kept
- * when its extent plus `gapPx` touches no kept symbol and no `reserved` extent (the aerodrome / navaid / reporting
- * point symbols, which are always drawn).
+ * Which of the profile's ground symbols (obstacles and landmarks together, by their real drawn width) are drawn: as many as fit
+ * without touching. Seen from the side only the highest top at a spot matters, so obstacles that set the MSA (`setsMsa`) go first,
+ * then the highest priority; ties go left to right. A symbol that would touch a drawn one is left out, but only beside one whose tip
+ * (`tipFt`) is at least as high, whatever its kind: the chart must never show a spot lower than it is, so a higher one that only
+ * touches lower ones (a mast beside the lower obstacle that sets the MSA) is drawn too, over them. Landmarks (`yields`) also keep
+ * clear of `reserved` (the aerodrome / navaid / reporting point symbols, which are always drawn); an obstacle does not: it must not
+ * vanish behind an aerodrome. Returns the drawn symbols, each with the ids of all it stands for, itself first (a tap on the symbol
+ * lists them, profileGroupList.ts). No numbers on the chart: with several kinds at one spot they covered each other.
  */
-export function declutterSymbols(
-  symbols: readonly { id: string; x: number; halfW: number; priority: number; always?: boolean }[],
+export function groupGroundSymbols(
+  symbols: readonly { id: string; x: number; halfW: number; tipFt: number; priority: number; setsMsa?: boolean; yields?: boolean }[],
   reserved: readonly { x: number; halfW: number }[] = [],
-  gapPx = 2,
-): Set<string> {
-  const kept: [number, number][] = reserved.map(r => [r.x - r.halfW, r.x + r.halfW])
-  const order = [...symbols].sort((a, b) => Number(!!b.always) - Number(!!a.always) || b.priority - a.priority || a.x - b.x)
-  const out = new Set<string>()
+  gapPx = GROUND_SYMBOL_GAP_PX,
+): Map<string, string[]> {
+  type Extent = { x: number; halfW: number }
+  type Item = (typeof symbols)[number]
+  const placed: { item: Item; members: string[] }[] = []
+  const waiting: Item[] = []
+  const place = (s: Item) => { placed.push({ item: s, members: [s.id] }) }
+  /** The nearest drawn symbol that may stand for `s`. */
+  const hostOf = (s: Item, reach: (o: Item) => boolean) => placed
+    .filter((o) => o.item.tipFt >= s.tipFt && reach(o.item))
+    .reduce<(typeof placed)[number] | undefined>((best, o) => (!best || Math.abs(o.item.x - s.x) < Math.abs(best.item.x - s.x) ? o : best), undefined)
+  const order = [...symbols].sort((a, b) => Number(!!b.setsMsa) - Number(!!a.setsMsa) || b.priority - a.priority || a.x - b.x)
   for (const s of order) {
-    const left = s.x - s.halfW - gapPx, right = s.x + s.halfW + gapPx
-    if (!s.always && kept.some(([l, r]) => left < r && right > l)) continue
-    kept.push([s.x - s.halfW, s.x + s.halfW])
-    out.add(s.id)
+    const touches = (o: Extent) => Math.abs(o.x - s.x) < o.halfW + s.halfW + gapPx
+    const host = hostOf(s, touches)
+    if (host) host.members.push(s.id)
+    else if (s.yields && reserved.some((o) => Math.abs(o.x - s.x) < o.halfW + s.halfW)) waiting.push(s)
+    else place(s)
   }
-  return out
+  for (const s of waiting) {
+    const host = hostOf(s, (o) => Math.abs(o.x - s.x) <= JOIN_MAX_PX)
+    if (host) host.members.push(s.id)
+    else place(s)
+  }
+  return new Map(placed.map((p) => [p.item.id, p.members]))
 }
+
+/** Puts a labelled obstacle before every unlabelled one: more than any tip altitude (ft). */
+const LABELLED_RANK_FT = 1_000_000
+/** Priority among the obstacles that set the MSA (groupGroundSymbols `setsMsa`): the one carrying the label first, then the highest tip. */
+export const limitingRank = (tipFt: number, labelled: boolean): number => tipFt + (labelled ? LABELLED_RANK_FT : 0)
 
 /** Obstacles near the route line are drawn at full strength, those out to the
  *  display limit fade towards 65 % so the ones that matter stand out (but stay readable). */
@@ -287,21 +331,17 @@ export const OBSTACLE_DISPLAY_NM = 2
 export function obstacleDisplayNm(abeamNm: number): number {
   return Math.min(abeamNm, OBSTACLE_DISPLAY_NM)
 }
-/** How much a symbol's rank drops per NM off the route line, in ft of tip altitude (profileSymbolPriority). */
-export const SYMBOL_RANK_FT_PER_NM = 300
-/** Rank handicap of a symbol whose height is an estimate, in ft: a measured height wins a near tie. */
-export const SYMBOL_RANK_ESTIMATE_FT = 50
+/** Tie-breaks of profileSymbolPriority, in ft. Each outweighs all the ones after it, and together they stay below 1 ft: a higher tip always wins. */
+const TIE_OBSTACLE = 0.5, TIE_ESTIMATED = 0.25, TIE_LATERAL_MAX = 0.2, TIE_PER_NM = 0.02
 
 /**
- * Rank of an obstacle or landmark symbol when a crowd is thinned (declutterSymbols), for safety: what the aircraft can
- * hit is high and near the route line. Tip altitude, minus SYMBOL_RANK_FT_PER_NM for each NM off the line (smooth: a
- * much taller obstacle slightly farther out still wins, of two similar heights the nearer one), minus
- * SYMBOL_RANK_ESTIMATE_FT when the height is an estimate (a measured height wins a near tie, a clearly taller estimate
- * still wins). Obstacles and landmarks rank alike; at an exact tie the obstacle wins. The obstacle setting the MSA is
- * kept anyway (`always`), however far out.
+ * Rank of an obstacle or landmark symbol when a crowd is grouped (groupGroundSymbols): the highest tip stands for the
+ * group, whichever dataset and however far off the line, because the others are only a number on it and the chart must
+ * never show a crowd lower than it is. At the same tip altitude (whole feet) the obstacle goes first, then a measured
+ * height before an estimate, then the nearer one. Obstacles setting the MSA go before all of these (`setsMsa`).
  */
 export function profileSymbolPriority(tipFt: number, lateralNm: number, isObstacle: boolean, estimated = false): number {
-  return tipFt - SYMBOL_RANK_FT_PER_NM * Math.max(0, lateralNm) - (estimated ? SYMBOL_RANK_ESTIMATE_FT : 0) + (isObstacle ? 0.5 : 0)
+  return Math.round(tipFt) + (isObstacle ? TIE_OBSTACLE : 0) - (estimated ? TIE_ESTIMATED : 0) - Math.min(TIE_LATERAL_MAX, Math.max(0, lateralNm) * TIE_PER_NM)
 }
 
 /** Whether to draw an obstacle: it is near the route, or it is what sets the MSA. */

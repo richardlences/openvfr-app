@@ -33,6 +33,14 @@ export const DEFAULT_ESTIMATED_HEIGHT_M = 60
 
 export const FT_PER_M = 3.28084
 
+/** MapLibre expression for effectiveHeight() (metres): the known height, else the data's estimate, else the per-kind one. */
+export function obstacleHeightExpression(): unknown[] {
+  const known   = ['to-number', ['get', 'height_m'], 0]
+  const dataEst = ['to-number', ['get', 'height_est_m'], 0]
+  const kindEst = ['match', ['get', 'kind'], ...Object.entries(ESTIMATED_HEIGHT_M).flat(), DEFAULT_ESTIMATED_HEIGHT_M]
+  return ['case', ['>', known, 0], known, ['>', dataEst, 0], dataEst, kindEst]
+}
+
 /**
  * Map label expression (MapLibre) for an obstacle: the TIP altitude first, then the height above ground, "436' (413' AGL)".
  * The data's `elevation_ft` is the ground under the obstacle, so showing it alone ("23'" for a 126 m turbine) read as the obstacle's
@@ -42,9 +50,7 @@ export const FT_PER_M = 3.28084
  */
 export function obstacleLabelExpression(unit: 'ft' | 'm' = 'ft'): unknown[] {
   const known   = ['to-number', ['get', 'height_m'], 0]
-  const dataEst = ['to-number', ['get', 'height_est_m'], 0]
-  const kindEst = ['match', ['get', 'kind'], ...Object.entries(ESTIMATED_HEIGHT_M).flat(), DEFAULT_ESTIMATED_HEIGHT_M]
-  const heightM = ['case', ['>', known, 0], known, ['>', dataEst, 0], dataEst, kindEst]
+  const heightM = obstacleHeightExpression()
   const agl     = ['round', ['*', heightM, FT_PER_M]]
   const elev    = ['to-number', ['get', 'elevation_ft'], 0]
   const mark    = ['case', ['<=', known, 0], '~', '']
@@ -92,7 +98,7 @@ export function limitingObstacleLabel(_kind: string, name: string | undefined, t
 }
 
 type ObstacleLike = { distNm: number; kind: string; elevationFt: number; heightM: number; heightEstM?: number }
-type LandmarkLike = { distNm: number; kind: string; heightM?: number }
+type LandmarkLike = { distNm: number; kind: string; heightM?: number; heightEstM?: number }
 
 /**
  * Tip altitude (ft AMSL) of every obstacle and landmark along the route, for
@@ -103,7 +109,7 @@ type LandmarkLike = { distNm: number; kind: string; heightM?: number }
  *  - Obstacle: its surveyed ground elevation (or the terrain, if higher) plus
  *    its height.
  *  - Landmark: the terrain at its position plus its height.
- *  - A structure without a known height gets the per-kind estimate.
+ *  - A structure without a known height gets the data's own estimate, else the per-kind one.
  */
 export function obstacleTipsForMsa(
   obstacles: readonly ObstacleLike[],
@@ -118,7 +124,7 @@ export function obstacleTipsForMsa(
   }
   for (const l of landmarks) {
     const base = Math.max(0, terrainFt(l.distNm))
-    const h = effectiveHeight(l.kind, l.heightM)
+    const h = effectiveHeight(l.kind, l.heightM, l.heightEstM)
     out.push({ distNm: l.distNm, elevationFt: Math.round(base + h.heightM * FT_PER_M), estimated: h.estimated })
   }
   return out

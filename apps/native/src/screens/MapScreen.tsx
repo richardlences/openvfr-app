@@ -8,6 +8,8 @@
  * Go Flying       → GPS tracking + screen keep-awake
  */
 
+import { GROUP_INFO_KEY, groupRows, type GroupInfo } from '@open-vfr/shared/pointSymbolStyle'
+import { landmarkKind } from '@open-vfr/shared/snapLabels'
 import { obstacleFigures, landmarkFigures } from '@open-vfr/shared/obstaclePopup'
 import { withTimeout } from '@open-vfr/shared/promiseTimeout'
 import React, { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -52,7 +54,7 @@ import { notamMapFeatures, matchedAirspaceFeatures, notamsInWindow, NOTAM_MAP_HO
 import { useNotamPrefs } from '../hooks/useNotamPrefs'
 import { isIfrOnly } from '@open-vfr/shared/notamRelevance'
 import { notamRegionsFor } from '@open-vfr/shared/notamRegionScope'
-import { trafficCells } from '@open-vfr/shared/trafficCells'
+import { trafficCells, holdCells } from '@open-vfr/shared/trafficCells'
 import { useCountries, useHomeCountry, useServedCountries } from '../hooks/useCountries'
 import { setActiveCountries, setSafetyCountries, getServedCountries } from '@open-vfr/shared/countryData'
 import { useAviationAutoSave } from '../hooks/useAviationAutoSave'
@@ -96,6 +98,7 @@ const LANDMARK_LABELS: Record<string, string> = {
   water_tower: 'Water tower',
   chimney: 'Chimney',
   lighthouse: 'Lighthouse',
+  floodlight: 'Floodlight',
 }
 
 /** GeoJSON aerodrome feature properties -> AerodromePopup props. Nested
@@ -938,15 +941,35 @@ function MapScreenForCountry() {
   }, [scopePosLat, scopePosLng])
   // drops countries left a while ago even when the camera does not move
   React.useEffect(() => {
-    const t = setInterval(() => applyScope(), 60_000)
+    const t = setInterval(() => { applyScope(); applyTrafficCellsRef.current() }, 60_000)
     return () => clearInterval(t)
   }, [applyScope])
   React.useEffect(() => { applyScope() }, [applyScope, waypoints, servedCountries, selectedCountries])
+  // Traffic by area: cells around the own position (rounded, so a GPS tick does not change the set) and the route; when
+  // not flying also the visible map (from z8), so traffic elsewhere can be looked at. A cell that leaves the view stays
+  // for 60 s (holdCells), and the state changes only with the cell SET, so most pans neither re-render nor re-fetch.
+  const [trafficCellList, setTrafficCellList] = React.useState<string[]>([])
+  const trafficHeldRef = React.useRef(new Map<string, number>())
+  const trafficView = layers.traffic && !flying && !simFlight.active
+  const applyTrafficCells = React.useCallback(() => {
+    const v = trafficView ? viewportRef.current : null
+    const wanted = trafficCells({
+      position: scopePosLat !== null && scopePosLng !== null ? { lat: scopePosLat, lng: scopePosLng } : null,
+      route: waypoints,
+      view: v ? [v.bounds[0], v.bounds[1], v.bounds[2], v.bounds[3]] : null,
+      zoom: v?.zoom,
+    })
+    const next = holdCells(wanted, trafficHeldRef.current, Date.now())
+    setTrafficCellList(prev => (prev.join(',') === next.join(',') ? prev : next))
+  }, [trafficView, scopePosLat, scopePosLng, waypoints])
+  const applyTrafficCellsRef = React.useRef(applyTrafficCells)
+  applyTrafficCellsRef.current = applyTrafficCells
+  React.useEffect(() => { applyTrafficCells() }, [applyTrafficCells])
   const scopeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const handleViewportChange = React.useCallback((bounds: readonly [number, number, number, number], zoom: number) => {
     viewportRef.current = { bounds, zoom }
     if (scopeTimerRef.current) clearTimeout(scopeTimerRef.current)
-    scopeTimerRef.current = setTimeout(applyScope, 400)
+    scopeTimerRef.current = setTimeout(() => { applyScope(); applyTrafficCellsRef.current() }, 400)
   }, [applyScope])
   React.useEffect(() => () => { if (scopeTimerRef.current) clearTimeout(scopeTimerRef.current) }, [])
   // The position rounded to 0.1 deg (a GPS tick does not change these sets): the same as the country scope's.
@@ -957,14 +980,6 @@ function MapScreenForCountry() {
       position: scopePosLat !== null && scopePosLng !== null ? { lat: scopePosLat, lng: scopePosLng } : null,
     }),
     [selectedCountries, waypoints, scopePosLat, scopePosLng],
-  )
-  // Traffic by area: cells around the own position (rounded, so a GPS tick does not change the set) and the route.
-  const trafficCellList = React.useMemo(
-    () => trafficCells({
-      position: scopePosLat !== null && scopePosLng !== null ? { lat: scopePosLat, lng: scopePosLng } : null,
-      route: waypoints,
-    }),
-    [scopePosLat, scopePosLng, waypoints],
   )
   const trafficStore = useTraffic({
     enabled:  layers.traffic && mapReady && appActive,
@@ -1442,9 +1457,9 @@ function MapScreenForCountry() {
         // no elevation, so tell apart from OpenAIP obstacles of the same kind.
         if (p.elevation_ft == null && typeof p.kind === 'string' && LANDMARK_LABELS[p.kind]) {
           await showPointWithAirspace(seq, {
-            kind: 'obstacle', icon: landmarkIcon(p.kind), name: String(p.name || LANDMARK_LABELS[p.kind]), lngLat: [lng, lat],
-            subtitle: LANDMARK_LABELS[p.kind],
-            rows: [],
+            kind: 'obstacle', icon: landmarkIcon(landmarkKind(p)), name: String(p.name || LANDMARK_LABELS[landmarkKind(p)]), lngLat: [lng, lat],
+            subtitle: LANDMARK_LABELS[landmarkKind(p)],
+            rows: groupRows((p[GROUP_INFO_KEY] as GroupInfo | undefined)?.count, 'landmark'),
             figures: landmarkFigures(Number(p.height_m)),
             canAddToRoute: true,
           }, notamHits)
@@ -1462,9 +1477,9 @@ function MapScreenForCountry() {
               const cap = kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1)
               return p.name ? { name: String(p.name), subtitle: cap } : { name: cap, subtitle: 'Obstacle' }
             })(),
-            rows: [],
+            rows: groupRows((p[GROUP_INFO_KEY] as GroupInfo | undefined)?.count, 'obstacle'),
             // Top = ground elevation + height; an unknown height is the estimate the MSA and the alerts use, marked "~" (never "0 ft AGL").
-            figures: obstacleFigures(String(p.kind ?? ''), Number(p.height_m ?? 0), Number(p.height_est_m ?? 0), p.elevation_ft != null ? Number(p.elevation_ft) : null),
+            figures: { ...obstacleFigures(String(p.kind ?? ''), Number(p.height_m ?? 0), Number(p.height_est_m ?? 0), p.elevation_ft != null ? Number(p.elevation_ft) : null), groupTop: (p[GROUP_INFO_KEY] as GroupInfo | undefined)?.top },
             canAddToRoute: true,
           }, notamHits)
           return

@@ -15,15 +15,27 @@ aircraft that broadcast their position, not a complete list: aircraft
 without a transponder or ADS-B out, and aircraft out of reception range, do
 not appear.
 
-The server updates about once a minute. Your device moves each aircraft
+Transponder positions update about once a minute, glider network positions
+more often. Your device moves each aircraft
 forward from its last speed, track and vertical rate in between, so the
 symbols move smoothly. An aircraft not seen for a while is removed.
+
+A faulty device can report positions that no aircraft could fly. Single
+reports like that are ignored, and a glider network device that keeps
+sending them is hidden until it behaves again. Not every false target can
+be recognised.
 
 ## Reading the symbols
 
 Symbols follow the aircraft type (for example light aircraft, helicopter or
 glider) and whether it is airborne or on the ground. Tap a symbol to see
 its details.
+
+When known, the details also show the registration and the aircraft type.
+They are looked up from public aircraft databases, not sent by the aircraft,
+so they can be missing (often for new aircraft) or out of date. Glider and
+tracker owners who chose not to be identified in the glider network's device
+database are shown without them.
 
 ## Filtering by altitude
 
@@ -33,7 +45,8 @@ traffic far above or below you, from ±1,000 to ±10,000 ft in 500 ft steps
 (default ±5,000 ft), or All.
 
 The filter works in flying mode, relative to your altitude. When you are not
-flying, all traffic is shown, so you can use the map like a flight radar. On
+flying, traffic at every altitude is shown, so you can use the map like a
+flight radar: zoom in on an area to load the traffic there. On
 the web, each target is then labelled with its own altitude (for example
 4,500 ft) instead of the difference to you, and proximity colours and beeps
 are off.

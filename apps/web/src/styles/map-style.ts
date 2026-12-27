@@ -1,5 +1,6 @@
-import { obstacleLabelExpression } from '@open-vfr/shared/obstacleHeights'
-import type { StyleSpecification, FilterSpecification, ExpressionSpecification } from 'maplibre-gl'
+import { LANDMARK_ICON_IMAGE } from '@open-vfr/shared/snapLabels'
+import { badgeLayers, GROUP_BADGE_FILTER, hazardFilter, hazardIconImage, LANDMARK_NAME_FILTER, LANDMARK_SORT_KEY, LANDMARK_SYMBOL_FILTER, OBSTACLE_LABEL_MINZOOM, OBSTACLE_LABEL_SORT_KEY, OBSTACLE_SYMBOL_FILTER, obstacleMapLabel } from '@open-vfr/shared/pointSymbolStyle'
+import type { StyleSpecification, FilterSpecification, ExpressionSpecification, CircleLayerSpecification } from 'maplibre-gl'
 import { layers, LIGHT } from '@protomaps/basemaps'
 import { COPERNICUS_GLO30_NOTICE } from '@open-vfr/shared/attributionSources'
 import { AIRSPACE_COLORS as AC, CONTROLLED_LAYER_CLASSES, ZONE_TYPES, controlledStyle } from '@open-vfr/shared/airspaceColors'
@@ -8,8 +9,8 @@ import {
   DANGER_FILTER as SHARED_DANGER_FILTER, RESTRICTED_FILTER as SHARED_RESTRICTED_FILTER, RESTRICTED_ONLY_FILTER as SHARED_RESTRICTED_ONLY_FILTER,
   TEMPORARY_RESERVED_FILTER, controlledFilter as sharedControlledFilter, type ControlledKind,
 } from '@open-vfr/shared/airspaceMapExpressions'
-import { AERODROME_COLORS, NAVAID_COLORS, WAYPOINT_COLORS, OBSTACLE_COLORS, RUNWAY_COLORS } from '@open-vfr/shared/featureColors'
-import { AERODROME_LETTER_LAYER, PARA_ZONE_SYMBOL_LAYER, AERODROME_ACTIVITY_LAYERS, AERODROME_ACTIVITY_SOURCE, OSM_HELIPAD_LAYER, OSM_MODEL_FIELD_LAYER, WINDSOCK_LAYER, aerodromeIconImage, aerodromeIconRotate } from '@open-vfr/shared/aerodromeSymbol'
+import { AERODROME_COLORS, NAVAID_COLORS, WAYPOINT_COLORS, OBSTACLE_COLORS, LANDMARK_COLORS, LANDMARK_DEFAULT_COLOR, RUNWAY_COLORS, kindColorExpression } from '@open-vfr/shared/featureColors'
+import { AERODROME_LETTER_LAYER, PARA_ZONE_SYMBOL_LAYER, AERODROME_ACTIVITY_LAYERS, AERODROME_ACTIVITY_SOURCE, OSM_HELIPAD_LAYER, OSM_MODEL_FIELD_LAYER, WINDSOCK_LAYER, aerodromeIconImage, aerodromeIconRotate, aerodromeIconSize } from '@open-vfr/shared/aerodromeSymbol'
 import {
   RUNWAY_LABEL_DEFAULT_SIZE,
   RUNWAY_LABEL_DEFAULT_OPACITY,
@@ -20,10 +21,10 @@ import { TILES_BASE_URL } from '../utils/env'
 import { CIRCUIT_LAYER_IDS, HOLDING_ORBIT_LAYER, REPORTING_POINT_LAYER_IDS, LABEL_ANCHORS } from '@open-vfr/shared/aerodromeDetailsStyle'
 import { archiveMaxzoom, versionedTileUrl } from '@open-vfr/shared/tileManifest'
 import { DEFAULT_REGION_CODE } from '@open-vfr/shared/regions'
-import { CONTOUR_LABEL_FILTER, CONTOUR_LABEL_TEXT, CONTOUR_LINE_WIDTH } from '@open-vfr/shared/contourStyle'
+import { CONTOUR_LABEL_FILTER, CONTOUR_LABEL_TEXT, CONTOUR_LINE_OPACITY, CONTOUR_LINE_WIDTH } from '@open-vfr/shared/contourStyle'
 import { SUMMIT_LAYER_IDS } from '@open-vfr/shared/summitLayers'
 import { countryDatasetFile, countryArchiveFile, countryTerrainFile, type CountryDataset } from '@open-vfr/shared/countryData'
-import { BASEMAP_TOGGLE_LAYERS, basemapStack, basemapSourceId, hillshadeWaterCover, interleaveStacks, landuseSourceId } from './basemapStack'
+import { BASEMAP_TOGGLE_LAYERS, basemapStack, basemapSourceId, HILLSHADE_MAXZOOM, hillshadeWaterCover, interleaveStacks, landuseSourceId, RELIEF_BELOW, stackBaseId } from './basemapStack'
 
 // Airspace on-map label text — class/type short code + altitude range, placed
 // along the boundary line (symbol-placement: 'line') so it repeats around the
@@ -55,32 +56,6 @@ const AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD = SHARED_RESTRICTED_LABEL_TEXT_FIELD 
 // addSource swap -- PMTiles url-based vector sources have no setTiles()).
 // Per-country Protomaps detail basemap (z7-12), <cc>-basemap.pmtiles.
 // Swapped with the active country like landuse/hillshade/contours.
-/**
- * Obstacle visibility by height: at each zoom stop, obstacles lower than the height (metres AGL) are hidden: 200 ft / 300 ft /
- * 500 ft at 1:100k / 1:250k / 1:500k, converted to metres and to our zoom levels. Unknown height = shown.
- */
-export const OBSTACLE_MIN_HEIGHT_BY_ZOOM: ReadonlyArray<{ zoom: number; minHeightM: number; size: number }> = [
-  { zoom: 8,    minHeightM: 150, size: 0.35 },
-  { zoom: 9,    minHeightM: 90,  size: 0.40 },
-  { zoom: 10.5, minHeightM: 60,  size: 0.55 },
-  { zoom: 11.5, minHeightM: 0,   size: 0.65 },
-  { zoom: 13,   minHeightM: 0,   size: 0.80 },
-  { zoom: 15,   minHeightM: 0,   size: 1.00 },
-]
-
-/** `icon-size` expression for the obstacle layer: a zoom interpolation whose stops are 0 for obstacles under the stop's threshold. */
-export function obstacleIconSize(): unknown[] {
-  const height = ['to-number', ['get', 'height_m'], 0]
-  const stops = OBSTACLE_MIN_HEIGHT_BY_ZOOM.flatMap(({ zoom, minHeightM, size }) => [
-    zoom,
-    minHeightM <= 0
-      ? size
-      : ['case', ['<=', height, 0], size, ['>=', height, minHeightM], size, 0],
-  ])
-  return ['interpolate', ['linear'], ['zoom'], ...stops]
-}
-
-
 export function getBasemapSource(country: string) {
   return {
     type: 'vector' as const,
@@ -326,6 +301,11 @@ export const AIRSPACE_BORDER_WIDTHS: { id: string; vector: number | ExpressionSp
 const IS_HOLDING: ExpressionSpecification =
   ['==', ['slice', ['upcase', ['coalesce', ['get', 'name'], '']], 0, 8], 'HOLDING ']
 
+
+/** The count badge 9 px right of and above the symbol's centre: the shoulder of the 28 px pictures at the sizes they have while grouped. */
+const BADGE = badgeLayers(9)
+/** Obstacle symbols, normal and warning. */
+const OBSTACLE_ICON_SIZE: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 8, 0.55, 10.5, 0.68, 13, 0.8, 15, 1]
 
 export const AVIATION_LABEL_LAYERS = [
   'aerodromes-label',
@@ -623,10 +603,10 @@ export const LAYER_GROUPS: LayerGroup[] = [
     id: 'obstacles',
     // Aviation obstacles: wind turbines, towers, chimneys, tall buildings.
     // Source: OpenAIP (CC BY-NC 4.0). 3 667 features across Sweden.
-    // Wind turbines dominate (2 500+). Shown from zoom 9 to avoid clutter.
+    // Wind turbines dominate (2 500+). From zoom 8, a crowd as one symbol; every one by itself from zoom 12.
     label: 'Obstacles',
     cssClass: 'groupObstacles',
-    layerIds: ['obstacles-circle', 'obstacles-label'],
+    layerIds: ['obstacles-hazard', 'obstacles-circle', 'obstacles-label', 'obstacles-badge', 'obstacles-badge-count'],
     defaultOn: true,
     section: 'Navigation',
   },
@@ -638,7 +618,7 @@ export const LAYER_GROUPS: LayerGroup[] = [
     // On by default: visual reporting aids a VFR pilot navigates by.
     label: 'Landmarks',
     cssClass: 'groupLandmarks',
-    layerIds: ['landmarks-icon', 'landmarks-label'],
+    layerIds: ['landmarks-icon', 'landmarks-label', 'landmarks-badge', 'landmarks-badge-count'],
     defaultOn: true,
     section: 'Navigation',
   },
@@ -1098,7 +1078,76 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
         // Every map country's basemap stack (theme + towns + landuse fill +
         // railway/power/village chart layers), interleaved layer by layer so
         // the theme's paint order holds across countries (basemapStack.ts).
-        const withLanduse = interleaveStacks(basemapCountries.map((cc) => basemapStack(cc))) as StyleSpecification['layers']
+        // ── Relief shading (hillshade), off by default (LAYER_GROUPS 'hillshade') ──
+        // Above every fill (landcover and landuse are 85 % opaque: below them nothing of it is seen) and below buildings, roads,
+        // bridges and names: the water cover on top of it hid every bridge while it was drawn above them.
+        // Up to HILLSHADE_MAXZOOM, fading from zoom 11. (It used to end at 11 because of a blocky dark band along borders and
+        // coasts; the archives have had no such edge since the heights go on smoothly past both, checked at zoom 11-13.)
+        const relief = [
+          ...basemapCountries.map((cc) => ({
+            id: `hillshade@${cc}`,
+            type: 'hillshade',
+            source: `osm-hillshade@${cc}`,
+            maxzoom: HILLSHADE_MAXZOOM,
+            layout: { visibility: 'none' },
+            // BUG FIX (confirmed live + against the raw Copernicus source, not
+            // assumed): Sweden's granite skerries genuinely rise near-vertically
+            // out of the sea, and Copernicus GLO-30 flattens all water to a near-
+            // constant plane -- real elevation drops from land height to that
+            // plane within 1-2 raw pixels along most of the coast, rendering as a
+            // strong, near-uniform dark ring around every skerry/coastline (real
+            // terrain, but right at the resolution limit of a 90m/px product).
+            // hillshade_to_pmtiles.sh now also softens the small-scale elevation
+            // transition itself (see smooth_elevation_for_shading.py).
+            // BUG FIX (regression, caught live by user review after the coastal-
+            // rim fix above shipped): the first attempt at taming the coastal
+            // ring ALSO dropped exaggeration/shadow-accent opacity uniformly
+            // (0.5->0.3, 0.75/0.5->0.45/0.3) -- this crushed ordinary, non-
+            // mountainous Swedish relief to near-invisibility (confirmed live:
+            // toggling the layer on/off over rolling Sveg/Harjedalen terrain
+            // showed almost no visible difference, only steep real elevation
+            // near the Norway border still read as shaded) while the sharp
+            // country-border data-edge gradient -- already disproportionately
+            // large before any scaling -- survived the uniform scale-down
+            // relatively better, so the border edge became MORE dominant
+            // relative to everything else, not less. A flat opacity/exaggeration
+            // cut doesn't fix relative contrast, it just crushes the weak signal
+            // (gentle real relief) along with the strong one (the border cliff)
+            // this was never meant to touch. Checked against a mature reference
+            // hillshade dataset at the exact same Skane coordinates used to
+            // report this regression: real, clearly-visible textured relief
+            // exists there (Linderodsasen ridge terrain) and its coastline/water
+            // edge fades smoothly with no dark rim -- proof that visible general
+            // relief and a clean coastal edge are not actually in tension, so
+            // the uniform-scale-down approach was solving the coastal-rim
+            // problem with the wrong lever. Exaggeration raised back up and
+            // shadow/accent opacity increased to restore real terrain
+            // visibility; the actual coastal/border cliff fix stays in the data
+            // pipeline (masked elevation smoothing + border-buffer width, not a
+            // style-side opacity knob) -- see hillshade_to_pmtiles.sh.
+            paint: {
+              'hillshade-exaggeration': ['interpolate', ['linear'], ['zoom'], 11, 0.7, HILLSHADE_MAXZOOM, 0.35],
+              'hillshade-shadow-color': 'rgba(60,45,30,0.6)',
+              'hillshade-highlight-color': 'rgba(255,255,255,0.85)',
+              'hillshade-accent-color': 'rgba(60,45,30,0.4)',
+            },
+          } as StyleSpecification['layers'][number])),
+          // Water cover for hillshade. The DEM shipped to the client has NO
+          // alpha and NO NoData: both maplibre-gl and maplibre-native discard
+          // DEM alpha in the hillshade shader (`data.a = -1.0`) and decode any
+          // transparent pixel as -32768 m, so every alpha/NoData edge became a
+          // cliff traced along the coast/border. The pipeline now continues
+          // real terrain smoothly out across the sea instead (see infra's
+          // extend_elevation_for_shading.py) -- so a coastal hill shades right
+          // up to and across the shoreline with no rim. This fill simply paints
+          // basemap water back on top so that continuation is never visible on
+          // the water itself. Same source-layer/filter/colour as the Protomaps
+          // 'water' layer; toggled together with 'hillshade' (LAYER_GROUPS).
+          ...basemapCountries.map((cc) => hillshadeWaterCover(cc) as StyleSpecification['layers'][number]),
+        ] as StyleSpecification['layers']
+        const stack = interleaveStacks(basemapCountries.map((cc) => basemapStack(cc))) as StyleSpecification['layers']
+        const reliefAt = stack.findIndex((l) => stackBaseId(l.id) === RELIEF_BELOW)
+        const withLanduse = [...stack.slice(0, reliefAt), ...relief, ...stack.slice(reliefAt)]
 
         // ── Runway/taxiway lines: interleave BEFORE basemap symbol layers ──────
         // so basemap text stays on top of them.
@@ -1175,110 +1224,6 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
         ] as StyleSpecification['layers']
       })(),
 
-      // ── Relief shading (hillshade) ───────────────────────────────
-      // BUG FIX (verified live): originally sat BELOW Protomaps/OSM fills
-      // (the 'sits below basemap so translucent fills blend over it' design
-      // borrowed from MapTiler Outdoor / OSM hillshade conventions), but
-      // landcover/landuse-fill's 0.85 fill-opacity left at most ~15% of
-      // this layer's own color reaching the screen — a live A/B test
-      // (toggle on vs off, identical screenshots) over genuinely steep,
-      // snow-capped Kiruna-area fjell terrain confirmed ZERO visible
-      // difference despite tiles loading correctly (real ~126KB Terrarium
-      // PNG payloads). Since 'hillshade-exaggeration' is capped at 1.0 by
-      // the MapLibre style spec (a first attempt at 2.5 failed the ENTIRE
-      // style validation and blanked the whole map — caught immediately
-      // via console error during local testing), paint-property tuning
-      // alone could not compensate for an 85%-opaque layer on top. Moved
-      // here instead — same position as 'contour-line' below, i.e. above
-      // ALL basemap fills/roads/labels — which a live test confirmed
-      // renders cleanly (contour lines stay fully legible over roads/
-      // labels/water at this position, so hillshade does too).
-      // Off by default (see LAYER_GROUPS 'hillshade'); toggled via setLayoutProperty.
-      // BUG FIX (data pipeline, not style-side anymore): the DEM mosaic used
-      // to extend past a country's real border into neighbouring countries/
-      // the sea, rendering a stark artificial straight-line rectangle cutoff
-      // in hillshade instead of fading out at the actual border. Originally
-      // patched here with a hand-generated GeoJSON overlay mask layer for
-      // Sweden specifically -- didn't scale to the ~38 countries in REGIONS,
-      // each of which would have needed its own manually-generated mask.
-      // Fixed properly at the source instead: scripts/dem_mosaic.sh now
-      // auto-clips the DEM itself to each country's real border (via
-      // scripts/country_mask.sh, Natural Earth boundaries, keyed off the
-      // same COUNTRY_CODE the pipeline already has) before hillshade/contours
-      // are ever generated -- no style-side masking layer needed at all.
-      // BUG FIX (overzoom blockiness at the border, reported live): source
-      // real maxzoom is 10 (~90m/px, see getHillshadeSource()'s comment) --
-      // MapLibre correctly overzooms (upscales) the z10 tile above that, but
-      // each real data pixel then covers more and more screen pixels the
-      // further in you zoom, most visible as a hard, blocky/stairstepped
-      // dark band tracing the country-border alpha cutoff (fine, smooth
-      // real coastline in the source data -- see country_mask.sh's 10m
-      // admin-0 dataset -- rendered as a chunky staircase once magnified
-      // several zoom levels past the archive's real resolution, not a data
-      // bug). A layer-level `maxzoom` stops MapLibre from *rendering* this
-      // layer at all beyond that zoom (distinct from the source `maxzoom`
-      // above, which only bounds which tile is fetched/overzoomed) -- low-
-      // res 90m/px relief isn't meaningfully useful this close in anyway.
-      ...basemapCountries.map((cc) => ({
-        id: `hillshade@${cc}`,
-        type: 'hillshade',
-        source: `osm-hillshade@${cc}`,
-        maxzoom: 11,
-        layout: { visibility: 'none' },
-        // BUG FIX (confirmed live + against the raw Copernicus source, not
-        // assumed): Sweden's granite skerries genuinely rise near-vertically
-        // out of the sea, and Copernicus GLO-30 flattens all water to a near-
-        // constant plane -- real elevation drops from land height to that
-        // plane within 1-2 raw pixels along most of the coast, rendering as a
-        // strong, near-uniform dark ring around every skerry/coastline (real
-        // terrain, but right at the resolution limit of a 90m/px product).
-        // hillshade_to_pmtiles.sh now also softens the small-scale elevation
-        // transition itself (see smooth_elevation_for_shading.py).
-        // BUG FIX (regression, caught live by user review after the coastal-
-        // rim fix above shipped): the first attempt at taming the coastal
-        // ring ALSO dropped exaggeration/shadow-accent opacity uniformly
-        // (0.5->0.3, 0.75/0.5->0.45/0.3) -- this crushed ordinary, non-
-        // mountainous Swedish relief to near-invisibility (confirmed live:
-        // toggling the layer on/off over rolling Sveg/Harjedalen terrain
-        // showed almost no visible difference, only steep real elevation
-        // near the Norway border still read as shaded) while the sharp
-        // country-border data-edge gradient -- already disproportionately
-        // large before any scaling -- survived the uniform scale-down
-        // relatively better, so the border edge became MORE dominant
-        // relative to everything else, not less. A flat opacity/exaggeration
-        // cut doesn't fix relative contrast, it just crushes the weak signal
-        // (gentle real relief) along with the strong one (the border cliff)
-        // this was never meant to touch. Checked against a mature reference
-        // hillshade dataset at the exact same Skane coordinates used to
-        // report this regression: real, clearly-visible textured relief
-        // exists there (Linderodsasen ridge terrain) and its coastline/water
-        // edge fades smoothly with no dark rim -- proof that visible general
-        // relief and a clean coastal edge are not actually in tension, so
-        // the uniform-scale-down approach was solving the coastal-rim
-        // problem with the wrong lever. Exaggeration raised back up and
-        // shadow/accent opacity increased to restore real terrain
-        // visibility; the actual coastal/border cliff fix stays in the data
-        // pipeline (masked elevation smoothing + border-buffer width, not a
-        // style-side opacity knob) -- see hillshade_to_pmtiles.sh.
-        paint: {
-          'hillshade-exaggeration': 0.7,
-          'hillshade-shadow-color': 'rgba(60,45,30,0.6)',
-          'hillshade-highlight-color': 'rgba(255,255,255,0.85)',
-          'hillshade-accent-color': 'rgba(60,45,30,0.4)',
-        },
-      } as StyleSpecification['layers'][number])),
-      // Water cover for hillshade. The DEM shipped to the client has NO
-      // alpha and NO NoData: both maplibre-gl and maplibre-native discard
-      // DEM alpha in the hillshade shader (`data.a = -1.0`) and decode any
-      // transparent pixel as -32768 m, so every alpha/NoData edge became a
-      // cliff traced along the coast/border. The pipeline now continues
-      // real terrain smoothly out across the sea instead (see infra's
-      // extend_elevation_for_shading.py) -- so a coastal hill shades right
-      // up to and across the shoreline with no rim. This fill simply paints
-      // basemap water back on top so that continuation is never visible on
-      // the water itself. Same source-layer/filter/colour as the Protomaps
-      // 'water' layer; toggled together with 'hillshade' (LAYER_GROUPS).
-      ...basemapCountries.map((cc) => hillshadeWaterCover(cc) as StyleSpecification['layers'][number]),
 
       // ── Elevation contour lines (Copernicus GLO-30 DEM, vector) ────────
       // Rendered above basemap fills/labels (so isolines aren't buried under
@@ -1302,6 +1247,7 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
         paint: {
           'line-color': 'rgba(120,80,35,0.85)',
           'line-width': CONTOUR_LINE_WIDTH,
+          'line-opacity': CONTOUR_LINE_OPACITY,
         },
       } as StyleSpecification['layers'][number])),
       ...basemapCountries.map((cc) => ({
@@ -1425,44 +1371,6 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
 
       // Landmarks (14, 14b) are defined here, below the navaids, reporting points, aerodromes and obstacles: a church that is also a reporting
       // point must not cover its triangle.
-      // ── Layer 14: OSM landmark icons (churches, masts, windmills…) ─────────
-      // Symbol layer using canvas-drawn icons registered by registerLandmarkImages()
-      // in MapView's styledata handler. Off by default — toggled via LayerPanel.
-      //
-      // Image IDs (defined in src/utils/landmarkIcons.ts):
-      //   lmk-church  lmk-mast  lmk-windmill  lmk-water-tower  lmk-chimney  lmk-lighthouse
-      {
-        id: 'landmarks-icon',
-        type: 'symbol',
-        source: 'osm-landmarks',
-        minzoom: 10,
-        layout: {
-          visibility: 'none',
-          'icon-image': [
-            'match', ['get', 'kind'],
-            'church',      'lmk-church',
-            'mast',        'lmk-mast',
-            'windmill',    'lmk-windmill',
-            'water_tower', 'lmk-water-tower',
-            'chimney',     'lmk-chimney',
-            'lighthouse',  'lmk-lighthouse',
-                           'lmk-church',  // fallback (should not occur)
-          ],
-          // Scale icons from small dots at z10 to full-size at z16.
-          'icon-size': [
-            'interpolate', ['linear'], ['zoom'],
-            10, 0.35,
-            12, 0.55,
-            14, 0.80,
-            16, 1.00,
-          ],
-          // Overlap allowed: a church is also a basemap place (its own label and symbol sit at the same spot), and
-          // collision with those hid the landmark icon as soon as the labels appeared when zooming in.
-          'icon-allow-overlap': true,
-          'icon-anchor': 'center',
-        },
-      },
-
       // ── Layer 14b: OSM landmark name labels (zoom 13+) ─────────────────────
       // Only shown for features that have a non-empty OSM name tag.
       {
@@ -1470,7 +1378,7 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
         type: 'symbol',
         source: 'osm-landmarks',
         minzoom: 13,
-        filter: ['!=', ['get', 'name'], ''],
+        filter: LANDMARK_NAME_FILTER as FilterSpecification,
         layout: {
           visibility: 'none',
           'text-field': ['get', 'name'],
@@ -1482,25 +1390,62 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
           ],
           // looks for room round the symbol (below, above, beside) instead of giving up when the first spot is taken
           'text-variable-anchor': LABEL_ANCHORS,
-          'text-radial-offset': 0.7,
+          // clear of the landmark's own picture and both collision paddings, else the picture pushes its own name away
+          'text-radial-offset': ['interpolate', ['linear'], ['zoom'], 13, 1.9, 16, 1.8],
           'text-justify': 'auto',
           'text-allow-overlap': false,
           'text-optional': true,
         },
         paint: {
-          'text-color': [
-            'match', ['get', 'kind'],
-            'church',      '#455a64',
-            'mast',        '#e65100',
-            'windmill',    '#5d4037',
-            'water_tower', '#00695c',
-            'chimney',     '#bf360c',
-            'lighthouse',  '#283593',
-                           '#455a64',
-          ],
+          'text-color': kindColorExpression(LANDMARK_COLORS, LANDMARK_DEFAULT_COLOR) as ExpressionSpecification,
           'text-halo-color': '#ffffff',
           'text-halo-width': 1.5,
         },
+      },
+
+      // ── Layer 14: OSM landmark icons (churches, masts, windmills…) ─────────
+      // Symbol layer using canvas-drawn icons registered by registerLandmarkImages()
+      // in MapView's styledata handler. Off by default — toggled via LayerPanel.
+      //
+      // Image IDs (defined in src/utils/landmarkIcons.ts):
+      //   lmk-church  lmk-mast  lmk-windmill  lmk-water-tower  lmk-chimney  lmk-lighthouse  lmk-floodlight
+      // One symbol per crowd (see pointSymbolStyle).
+      {
+        id: 'landmarks-icon',
+        type: 'symbol',
+        source: 'osm-landmarks',
+        minzoom: 8,
+        filter: LANDMARK_SYMBOL_FILTER as FilterSpecification,
+        layout: {
+          visibility: 'none',
+          'icon-image': LANDMARK_ICON_IMAGE as ExpressionSpecification,
+          'symbol-sort-key': LANDMARK_SORT_KEY as ExpressionSpecification,
+          // Big enough to be read as a church or mast at once: the groups leave room for it.
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 10, 0.6, 14, 0.8, 16, 1],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-anchor': 'center',
+        },
+      },
+
+      // How many a symbol stands for.
+      {
+        id: 'landmarks-badge',
+        type: 'circle',
+        source: 'osm-landmarks',
+        minzoom: 8,
+        filter: GROUP_BADGE_FILTER as FilterSpecification,
+        layout: { visibility: 'none' },
+        paint: BADGE.circle as CircleLayerSpecification['paint'],
+      },
+      {
+        id: 'landmarks-badge-count',
+        type: 'symbol',
+        source: 'osm-landmarks',
+        minzoom: 8,
+        filter: GROUP_BADGE_FILTER as FilterSpecification,
+        layout: { visibility: 'none', ...BADGE.text.layout },
+        paint: BADGE.text.paint,
       },
 
       // ── Layer 8: VOR navaids ─────────────────────────────────────────────
@@ -1826,12 +1771,7 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
           'icon-image': aerodromeIconImage as ExpressionSpecification,
           'icon-rotate': aerodromeIconRotate as ExpressionSpecification,
           'icon-rotation-alignment': 'map',
-          'icon-size': [
-            'interpolate', ['linear'], ['zoom'],
-            6, 0.55,
-            10, 0.8,
-            13, 1,
-          ],
+          'icon-size': aerodromeIconSize([[6, 0.55], [10, 0.8], [13, 1]]) as ExpressionSpecification,
           'icon-allow-overlap': true,
           'icon-ignore-placement': false,
         },
@@ -1899,21 +1839,49 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
         },
       },
 
+      // ── Layer 13b: Obstacle altitude labels (zoom 10+) ────────────────────
+      // Zoomed out the top AMSL rounded up to 100 ft, for a group the highest of all its members; from zoom 13 a single obstacle's
+      // exact top and height above ground, each only when known (see obstacleMapLabel).
+      {
+        id: 'obstacles-label',
+        type: 'symbol',
+        source: 'openaip-obstacles',
+        minzoom: OBSTACLE_LABEL_MINZOOM,
+        filter: OBSTACLE_SYMBOL_FILTER as FilterSpecification,
+        layout: {
+          'text-field': obstacleMapLabel() as ExpressionSpecification,
+          'symbol-sort-key': OBSTACLE_LABEL_SORT_KEY as ExpressionSpecification,
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 11,
+          // Beside the picture, on the first side with room. The picture is 28 px * icon-size and gets its place first: the gap must
+          // clear it and both collision paddings (measured: about 5 px more than half the picture), else it pushes its own label away.
+          'text-variable-anchor': ['top', 'bottom', 'right', 'left'],
+          'text-radial-offset': ['interpolate', ['linear'], ['zoom'], 12, 1.4, 13, 1.55, 15, 1.8],
+          'text-justify': 'auto',
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': OBSTACLE_COLORS.label,
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.5,
+        },
+      },
+
       // ── Layer 13: Obstacles (wind turbines, towers, chimneys) ─────────────
       // Symbol layer using canvas-drawn icons registered by registerObstacleImages()
       // in MapView's styledata handler. Icons are rendered at 2× for HiDPI.
-      // Visibility by height and zoom (obstacles under 200 ft are hidden at scales below 1:100k, under
-      // 300 ft below 1:250k, under 500 ft below 1:500k): the file has 6 000+ features, most of them turbines, which would form an
-      // indistinct mass over Sweden at overview zooms. See OBSTACLE_MIN_HEIGHT_BY_ZOOM. An obstacle with an UNKNOWN height
-      // (height_m 0) is never hidden: a pilot must not read "not shown" as "small".
+      // Which ones show at which zoom, grouped: OBSTACLE_SYMBOL_FILTER. An obstacle with an UNKNOWN height (height_m 0) is never
+      // left out: a pilot must not read "not shown" as "small".
       //
       // Image IDs (defined in src/utils/obstacleIcons.ts):
       //   obs-wind-turbine  obs-tower  obs-chimney  obs-building  obs-water-tower  obs-other
+      // One symbol per crowd (see pointSymbolStyle).
       {
         id: 'obstacles-circle',
         type: 'symbol',
         source: 'openaip-obstacles',
         minzoom: 8,
+        filter: OBSTACLE_SYMBOL_FILTER as FilterSpecification,
         layout: {
           'icon-image': [
             'match', ['get', 'kind'],
@@ -1924,52 +1892,47 @@ export function getMapStyle(country: string = DEFAULT_REGION, mapCountries: read
             'water_tower',  'obs-water-tower',
                             'obs-other',
           ],
-          // Icon size grows with zoom (small dots at z8-9, full size at z15); at each zoom stop an obstacle shorter than that
-          // stop's threshold gets size 0 (between stops the size ramps up, so it fades in rather than popping).
-          'icon-size': obstacleIconSize(),
+          'icon-size': OBSTACLE_ICON_SIZE,
           'icon-allow-overlap': true,
+          'icon-ignore-placement': false,   // labels keep clear of obstacles; landmarks give way to place names
           'icon-padding': 0,
           'icon-anchor': 'center',
         },
       },
 
-      // ── Layer 13b: Obstacle elevation labels (zoom 12+) ───────────────────
-      // Elevation in feet (AMSL, for altitude planning) and height above ground (AGL, to judge size), each only when known (an
-      // added obstacle may lack AMSL, and height_m 0 means unknown). Only rendered at high zoom to keep the map clean.
+      // In flight: the obstacles near the own altitude in red / amber, over their normal symbols (MapView sets the altitude).
       {
-        id: 'obstacles-label',
+        id: 'obstacles-hazard',
         type: 'symbol',
         source: 'openaip-obstacles',
-        minzoom: 12,
+        minzoom: 8,
+        filter: hazardFilter(null) as FilterSpecification,
         layout: {
-          'text-field': obstacleLabelExpression(),
-          'text-font': ['Noto Sans Regular'],
-          'text-size': 9,
-          'text-anchor': 'top',
-          // Below the icon, not over it: the icon is centred on the point and 28 px * icon-size tall, so the
-          // label starts half that (in ems of the 9 px text) plus a small gap under the point. A fixed
-          // offset used to put the text on the lower half of the icon (the base of a turbine tower).
-          'text-offset': [
-            'interpolate', ['linear'], ['zoom'],
-            12, ['literal', [0, 1.35]],
-            13, ['literal', [0, 1.5]],
-            15, ['literal', [0, 1.8]],
-          ],
-          'text-allow-overlap': false,
+          'icon-image': hazardIconImage(null) as ExpressionSpecification,
+          'icon-size': OBSTACLE_ICON_SIZE,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,   // the normal symbol below keeps the room: this larger one would push the altitude label away
+          'icon-padding': 0,
         },
-        paint: {
-          'text-color': [
-            'match', ['get', 'kind'],
-            'wind_turbine', OBSTACLE_COLORS.windTurbine,
-            'tower',        OBSTACLE_COLORS.tower,
-            'chimney',      OBSTACLE_COLORS.chimney,
-            'building',     OBSTACLE_COLORS.building,
-            'water_tower',  OBSTACLE_COLORS.waterTower,
-                            OBSTACLE_COLORS.default,
-          ],
-          'text-halo-color': '#ffffff',
-          'text-halo-width': 1.5,
-        },
+      },
+
+      // How many a symbol stands for.
+      {
+        id: 'obstacles-badge',
+        type: 'circle',
+        source: 'openaip-obstacles',
+        minzoom: 8,
+        filter: GROUP_BADGE_FILTER as FilterSpecification,
+        paint: BADGE.circle as CircleLayerSpecification['paint'],
+      },
+      {
+        id: 'obstacles-badge-count',
+        type: 'symbol',
+        source: 'openaip-obstacles',
+        minzoom: 8,
+        filter: GROUP_BADGE_FILTER as FilterSpecification,
+        layout: { ...BADGE.text.layout },
+        paint: BADGE.text.paint,
       },
 
       // ── Live SIGMET / AIRMET polygons (NOAA aviationweather.gov) ────────

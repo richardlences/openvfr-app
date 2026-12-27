@@ -60,7 +60,6 @@ import { AERODROME_ACTIVITY_SOURCE, aerodromeActivityPoints } from '@open-vfr/sh
 import { K_COUNTRIES_AVAILABLE } from '../utils/countryData'
 
 import { buildRunwayWindHighlight, effectiveMagBrg, type RunwayWindEnd } from '@open-vfr/shared/runwayWind'
-import { obstacleLabelExpression } from '@open-vfr/shared/obstacleHeights'
 import { withTimeout } from '@open-vfr/shared/promiseTimeout'
 import { computeAtcStatus, isNotamAtcRelated, isNotamHoursChangeRelated, type HoursEntry as AtcHoursEntry } from '@open-vfr/shared/atcStatus'
 import { sunriseSunset } from '@open-vfr/shared/sunCalc'
@@ -95,7 +94,7 @@ import { setSummitUnits, syncSummits } from '../utils/summitTiles'
 import { scopeSets, countriesNearView } from '@open-vfr/shared/countryScope'
 import { holdCells, trafficCells } from '@open-vfr/shared/trafficCells'
 import { useActiveCountries } from '../utils/countryData'
-import { snapIconName, formatObstacleName, formatLandmarkName, obstacleWaypointName } from '@open-vfr/shared/snapLabels'
+import { snapIconName, formatObstacleName, formatLandmarkName, obstacleWaypointName, landmarkKind } from '@open-vfr/shared/snapLabels'
 import { type PointFeature, pointAirspaceSubject } from './FeaturePopup'
 import { localAreaInfo } from '@open-vfr/shared/aerodromeDetails'
 import { aerodromeId } from '@open-vfr/shared/aerodromeId'
@@ -185,7 +184,9 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import type { AuthState } from '../hooks/useAuth'
 import type { FlyingMode, MapOrientation, GpsPosition } from '../utils/gpsTypes'
 import { TILES_BASE_URL } from '../utils/env'
+import { crashedWith, crashNotice, tileCacheZoomLevels, watchHeavy, type HeavyFeature } from '../utils/memoryGuard'
 import { waitForTileManifest, onTileManifestChanged } from '@open-vfr/shared/tileManifest'
+import { groupCount, groupSplitZoom, groupTop, hazardFilter, hazardIconImage, hazardLevel, obstacleMapLabel, type HazardLevel } from '@open-vfr/shared/pointSymbolStyle'
 import { parseMapLink, hasMapLink, stripMapLinkParams } from '@open-vfr/shared/deepLink'
 import css from './MapView.module.css'
 import MapInfoBar from './MapInfoBar'
@@ -507,7 +508,7 @@ function extractSnapName(feat: maplibregl.MapGeoJSONFeature): string {
   if (id.startsWith('aerodromes'))        return String(p.icao ?? p.name ?? 'AD')
   if (id.startsWith('navaids'))           return String(p.id   ?? p.name ?? 'NAV')
   if (id === 'obstacles-circle')          return obstacleWaypointName(p as { name?: string; kind?: string })
-  if (id === 'landmarks-icon')            return formatLandmarkName(p as { name?: string; kind?: string })
+  if (id === 'landmarks-icon')            return formatLandmarkName(p as { name?: string; kind?: string; mast_type?: string })
   if (id === 'user-waypoints-circle')     return String(p.name ?? 'UWP')
   return String(p.id ?? p.name ?? 'WP')
 }
@@ -817,7 +818,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
     const map = mapRef.current
     if (!map || !mapReady || !map.getLayer('obstacles-label')) return
     for (const id of idsWithClones(map, 'obstacles-label')) {
-      map.setLayoutProperty(id, 'text-field', obstacleLabelExpression(units.distance === 'km' ? 'm' : 'ft') as ExpressionSpecification)
+      map.setLayoutProperty(id, 'text-field', obstacleMapLabel(units.distance === 'km' ? 'm' : 'ft') as ExpressionSpecification)
     }
   }, [units.distance, mapReady])
   // Map opened with a route already restored from storage: fit it into view once.
@@ -1481,6 +1482,20 @@ export default function MapView({ auth }: { auth: AuthState }) {
     }
   }, [terrainColoring, mapReady, flyingMode, gpsPosition?.altFt, satelliteShown])
 
+  // Obstacles near the own altitude: their symbol in red / amber (in steps, see hazardLevel).
+  const hazardRef = useRef<HazardLevel | null>(null)
+  hazardRef.current = hazardLevel(hazardRef.current, alertPosition, alertPosition?.terrainFt)
+  const hazard = hazardRef.current
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+    // A country's layers added later are copies of these, with the filter and colours of that moment.
+    for (const id of idsWithClones(map, 'obstacles-hazard')) {
+      map.setFilter(id, hazardFilter(hazard) as maplibregl.FilterSpecification)
+      map.setLayoutProperty(id, 'icon-image', hazardIconImage(hazard) as ExpressionSpecification)
+    }
+  }, [hazard, mapReady])
+
   // The route being flown, kept with a new flight log (a closed route is gone, so any route counts).
   const plannedRouteRef = useRef<FlightLogRoute | null>(null)
   plannedRouteRef.current = routeWaypoints.length >= 2
@@ -2063,6 +2078,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
       // update in flight (aircraft, trajectory, traffic) changes placement.
       // Same setting as native (getProtomapsStyle's transition: 0).
       fadeDuration: 0,
+      maxTileCacheZoomLevels: tileCacheZoomLevels(),
     })
     mapRef.current = map
 
@@ -2647,7 +2663,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
           if (seen.has(key)) continue
           seen.add(key)
           const snapKind = extractSnapKind(feat)
-          out.push({ kind: snapKind, icon: snapIconName(snapKind, (feat.properties as Record<string, unknown>)?.kind), displayName: extractSnapDisplayName(feat), waypoint: { lng: gLng, lat: gLat, name } })
+          out.push({ kind: snapKind, icon: snapIconName(snapKind, landmarkKind(feat.properties)), displayName: extractSnapDisplayName(feat), waypoint: { lng: gLng, lat: gLat, name } })
         }
         return out
       }
@@ -3605,6 +3621,9 @@ export default function MapView({ auth }: { auth: AuthState }) {
                 category: target.category,
                 onGround: target.onGround,
                 source:   target.source,
+                registration: target.registration,
+                typeCode: target.typeCode,
+                model:    target.model,
               },
               x: e.point.x,
               y: e.point.y,
@@ -3710,7 +3729,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
           // The route's own end is not a new point.
           if (!seen.has(key) && !(last && samePoint(last, wp))) {
             seen.add(key)
-            real.push({ kind, icon: snapIconName(kind, (feat.properties as Record<string, unknown>)?.kind), displayName: extractSnapDisplayName(feat), waypoint: wp })
+            real.push({ kind, icon: snapIconName(kind, landmarkKind(feat.properties)), displayName: extractSnapDisplayName(feat), waypoint: wp })
           }
         }
         const raw = { lng: e.lngLat.lng, lat: e.lngLat.lat }
@@ -3894,6 +3913,11 @@ export default function MapView({ auth }: { auth: AuthState }) {
           }
           await openPointWithAirspace(wpFeature, feat, pointRouteWp(feat, String(p.id ?? '')), e.point)
         } else if (layerId === 'obstacles-circle' || layerId === 'landmarks-icon') {
+          // A crowd's symbol: zoom to where it splits. In flight the map stays with the aircraft and the card of the highest one opens.
+          if (flyingModeRef.current === 'off' && groupCount(p, map.getZoom()) > 1) {
+            map.easeTo({ center: (feat.geometry as GeoJSON.Point).coordinates as [number, number], zoom: groupSplitZoom(p, map.getZoom()), duration: 500 })
+            return
+          }
           // The airspace around and above the object, listed in its popup (the object's own position, not the click).
           const objFeature: PointFeature = layerId === 'obstacles-circle'
             ? {
@@ -3903,12 +3927,15 @@ export default function MapView({ auth }: { auth: AuthState }) {
               elevation_ft: Number(p.elevation_ft ?? 0),
               height_m:     Number(p.height_m     ?? 0),
               height_est_m: Number(p.height_est_m ?? 0) || 0,
+              group:        groupCount(p, map.getZoom()),
+              groupTop:     groupTop(p, map.getZoom()),
             }
             : {
               kind:         'landmark',
-              landmarkKind: String(p.kind     ?? ''),
+              landmarkKind: landmarkKind(p),
               name:         String(p.name     ?? ''),
               height_m:     Number(p.height_m ?? 0),
+              group:        groupCount(p, map.getZoom()),
             }
           await openPointWithAirspace(objFeature, feat, pointRouteWp(feat, extractSnapName(feat)), e.point)
         }
@@ -4229,7 +4256,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
               kind: 'landmark',
               feature: {
                 kind: 'landmark',
-                landmarkKind: String(fp.kind     ?? ''),
+                landmarkKind: landmarkKind(fp),
                 name:         String(fp.name     ?? ''),
                 height_m:     Number(fp.height_m ?? 0),
               },
@@ -5093,6 +5120,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
   const FLAT_OWN_SHIP_3D_MS = 900
   const flatOwnShipAtRef = useRef(0)
   const flatOwnShipRef = useRef<{ lat: number; lng: number } | null>(null)
+  const flatIn3dRef = useRef(false)
   const glideEmptyRef = useRef(false)
   const trajEmptyRef = useRef(false)
   const slowOverlayAtRef = useRef(0)
@@ -5212,7 +5240,10 @@ export default function MapView({ auth }: { auth: AuthState }) {
     // position tick: only after the aircraft has moved a meaningful distance
     // across the screen or the map heading is off by 15 deg (recenterNeeded).
     // In 3D the 3D camera follows (useScene3d); the 2D follow would fight it. Without an altitude it cannot: this one does.
-    if (followAircraft && !(view3d && !gpsPosition.noAlt)) {
+    const flatIn3d = view3d && !!gpsPosition.noAlt
+    if (flatIn3d && !flatIn3dRef.current) lastFollowRef.current = null // the 3D camera had the map elsewhere: place it at once
+    flatIn3dRef.current = flatIn3d
+    if (followAircraft && (!view3d || flatIn3d)) {
       const legBearing =
         routeWaypoints.length >= 2 && activeWpIdx > 0 && activeWpIdx < routeWaypoints.length
           ? bearingDeg(routeWaypoints[activeWpIdx - 1], routeWaypoints[activeWpIdx])
@@ -5308,7 +5339,13 @@ export default function MapView({ auth }: { auth: AuthState }) {
 
   // A new leg gets a terrain/obstacle-safe altitude; the notice shows in
   // the notification stack (auto-dismissed).
-  const [planningNotice, setPlanningNotice] = useState<{ title: string; text: string } | null>(null)
+  const [planningNotice, setPlanningNotice] = useState<{ title: string; text: string } | null>(() => crashNotice(crashedWith()))
+  // What takes much memory is noted while it is on, to notice a page that died of it (utils/memoryGuard).
+  const heavyKey = [
+    !satelliteShown && visibility.hillshade && 'hillshade', !satelliteShown && visibility.contours && 'contours',
+    !satelliteShown && terrainColoring.enabled && 'terrainColor', view3d && '3d',
+  ].filter(Boolean).join(',')
+  useEffect(() => watchHeavy(heavyKey ? heavyKey.split(',') as HeavyFeature[] : []), [heavyKey])
   const dismissPlanningNotice = useCallback(() => setPlanningNotice(null), [])
   const autoLevelNotice = useCallback((text: string) => setPlanningNotice({ title: 'Leg altitude raised', text }), [])
   useAutoCruiseLevel({

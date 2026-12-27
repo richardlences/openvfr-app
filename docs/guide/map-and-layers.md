@@ -69,8 +69,26 @@ heliports and are not listed in the aviation data; none is drawn where an offici
 The basemap also draws large motor race circuits (a brown track line, from about 1:280,000), golf courses (light
 green with a darker edge, named when zoomed in) and quarries and open-pit mines (a light grey-beige patch, dashed edge
 when zoomed in) as landmarks. **Landmarks** include lighthouses (an indigo tower symbol) next to churches, masts,
-windmills, water towers and chimneys. Where a circuit shares a straight with an airfield,
+windmills, water towers, chimneys and floodlights (a grey pole with a lamp panel; a mast that OpenStreetMap does not call a
+floodlight keeps the mast symbol). Where a circuit shares a straight with an airfield,
 the runway and the aerodrome symbol are drawn on top.
+
+**Crowded obstacles and landmarks** of the same type share one symbol, with a number: how many there are, including the one
+drawn. Different types are never merged: a mast beside a wind farm keeps its own symbol, and so does a church beside a mast. Tap it to
+zoom in until they separate; in flight the map stays with you and the card opens instead. Zoomed in, every one has its own
+symbol: obstacles from about 1:45,000, landmarks from about 1:11,000.
+
+- **Obstacles:** the symbol is the tallest one, never more than 2 NM from the others. From about 1:170,000 the label is the highest top of the whole group above
+  sea level, rounded up to the next 100 ft (`~` = estimated). Zoomed out, obstacles known to be lower than about 300 ft
+  have no symbol of their own, only a place in the number of a group near them; from about 1:180,000 every obstacle is drawn
+  or counted. One of unknown height is always shown.
+- **In flight** (from 30 kt) the obstacle's own symbol turns **red** (a wind turbine stays white and gets a red edge) when its top is above you or less than 500 ft below, **amber** when
+  less than 1,000 ft below. A group is judged by its highest top. An unknown height counts with its estimate. Where the label
+  says `AGL` the ground elevation is not known: the ground under the aircraft is taken instead, and without that the obstacle
+  is always amber. No colour is not a clearance: not every
+  obstacle is in the data, and low ones only show when you zoom in.
+- **Landmarks:** the symbol is the highest one known to be 60 m (200 ft) or higher, else one with a name. Zoomed out only
+  lighthouses, water towers and structures known to be that high show; low chimneys and floodlights come last, closer in.
 
 **Power lines** and **Cableways & lifts** are part of the basemap and are wire hazards. Power lines are a thin dark-grey
 line with small pylons. Cableways are a near-black line with round dots: cable cars, gondolas, chair lifts, goods
@@ -140,8 +158,20 @@ reads sharp summits low, by up to several hundred feet. Not every summit
 is mapped, so do not read the map as "nothing higher here".
 
 **Contour lines** are drawn every 500 ft, and every 250 ft below 1,000 ft;
-each 1,000 ft line is thicker. A country whose contour file has not been
-renewed yet still has lines every 50 m, labelled in metres.
+each 1,000 ft line is thicker. Zoomed out only the coarse lines are there
+(every 2,000 ft in the mountains); the others come as you zoom in. A country
+whose contour file has not been renewed yet still has lines every 50 m,
+labelled in metres.
+
+## Hillshade
+
+**Hillshade** shades mountains and valleys. It fades as you zoom in and ends
+at about 1:27,000, where the elevation model has no more detail.
+
+Hillshade, contour lines, terrain colour and the 3D view need much memory. The
+mobile app does not offer them on devices with too little of it. In the web
+app a phone's browser may end the page and load it again; what was on is then
+switched off, and a note says so. You can switch it on again.
 
 ## Terrain colour
 

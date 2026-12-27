@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  profileChartLayout, profileYMax, declutterSymbols, profileSymbolPriority, obstacleOpacity, obstacleShownOnChart, obstacleDisplayNm, isLimitingObstacle, altitudeTicks, formatAltitudeTick, formatAltitudeFt, distanceTicks,
-  polylinePath, groundAreaPath, belowMsaRuns, nearestSampleIndex, clampProfileZoom, scrollAfterZoom, MAX_PROFILE_PX_PER_NM, profileYMin, altitudeTicksFrom,
+  profileChartLayout, profileYMax, groupGroundSymbols, limitingRank, profileSymbolPriority, obstacleOpacity, obstacleShownOnChart, obstacleDisplayNm, isLimitingObstacle, altitudeTicks, formatAltitudeTick, formatAltitudeFt, distanceTicks,
+  polylinePath, groundAreaPath, belowMsaRuns, nearestSampleIndex, clampProfileZoom, maxBitmapPlotW, MAX_CHART_BITMAP_BYTES, scrollAfterZoom, MAX_PROFILE_PX_PER_NM, profileYMin, altitudeTicksFrom,
 } from './profileChart'
 
 const margin = { top: 10, right: 10, bottom: 30, left: 40 }
@@ -123,53 +123,51 @@ describe('nearestSampleIndex', () => {
   })
 })
 
-describe('declutterSymbols', () => {
-  it('keeps the highest priority in a crowd, by real width', () => {
-    const kept = declutterSymbols([
-      { id: 'a', x: 100, halfW: 4, priority: 1 },
-      { id: 'b', x: 104, halfW: 4, priority: 5 },   // wins over a
-      { id: 'c', x: 140, halfW: 4, priority: 1 },
-      { id: 'd', x: 147, halfW: 4, priority: 1 },   // extents (+2 px gap) touch c: loses (left to right)
-      { id: 'e', x: 170, halfW: 8, priority: 1 },   // a wide symbol needs more room
-      { id: 'f', x: 186, halfW: 8, priority: 0 },
-    ])
-    expect([...kept].sort()).toEqual(['b', 'c', 'e'])
+describe('profileSymbolPriority', () => {
+  it('the highest tip wins, near or far; the rest only breaks a tie', () => {
+    expect(profileSymbolPriority(520, 1.9, false, true)).toBeGreaterThan(profileSymbolPriority(519, 0, true))
+    expect(profileSymbolPriority(400, 1.9, true, true)).toBeGreaterThan(profileSymbolPriority(400, 0, false))   // obstacle
+    expect(profileSymbolPriority(400, 1.9, true)).toBeGreaterThan(profileSymbolPriority(400, 0, true, true))    // measured
+    expect(profileSymbolPriority(400, 0.3, true)).toBeGreaterThan(profileSymbolPriority(400, 1.8, true))        // nearer
   })
-  it('thins obstacles and landmarks together: the higher tip keeps its picture, whichever dataset', () => {
-    // priority = tip altitude (ft); obstacles get +0.5 so they win a tie
-    expect([...declutterSymbols([
-      { id: 'landmark-150m', x: 50, halfW: 7, priority: 640 },
-      { id: 'obstacle-20m', x: 54, halfW: 8, priority: 180.5 },
-    ])]).toEqual(['landmark-150m'])
-    expect([...declutterSymbols([
-      { id: 'landmark', x: 50, halfW: 7, priority: 300 },
-      { id: 'obstacle', x: 54, halfW: 8, priority: 300.5 },
-    ])]).toEqual(['obstacle'])
+})
+
+describe('groupGroundSymbols', () => {
+  const counts = (...a: Parameters<typeof groupGroundSymbols>) => new Map([...groupGroundSymbols(...a)].map(([id, m]) => [id, m.length]))
+  const sym = (id: string, x: number, priority: number, extra = {}) => ({ id, x, halfW: 8, tipFt: priority, priority, ...extra })
+  const total = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
+
+  it('symbols with room stand alone', () => {
+    expect([...counts([sym('a', 0, 1), sym('b', 50, 1)])]).toEqual([['a', 1], ['b', 1]])
   })
-  it('ranks by tip altitude, less 300 ft per NM off the line, measured before estimated on a near tie', () => {
-    // a much taller mast slightly farther out beats a low chimney near the line (no hard step at 1 NM)
-    expect(profileSymbolPriority(1200, 1.1, true)).toBeGreaterThan(profileSymbolPriority(200, 0.9, true))
-    // similar heights: the nearer one wins
-    expect(profileSymbolPriority(500, 0.2, false)).toBeGreaterThan(profileSymbolPriority(520, 1.5, true))
-    // near tie: a measured height beats an estimate; a clearly taller estimate still wins
-    expect(profileSymbolPriority(400, 0.5, true, false)).toBeGreaterThan(profileSymbolPriority(420, 0.5, false, true))
-    expect(profileSymbolPriority(600, 0.5, false, true)).toBeGreaterThan(profileSymbolPriority(400, 0.5, true, false))
-    // exact tie: obstacle
-    expect(profileSymbolPriority(400, 0.5, true)).toBeGreaterThan(profileSymbolPriority(400, 0.5, false))
-    expect([...declutterSymbols([
-      { id: 'far-low', x: 50, halfW: 8, priority: profileSymbolPriority(300, 1.8, true) },
-      { id: 'near', x: 54, halfW: 7, priority: profileSymbolPriority(300, 0.3, false) },
-    ])]).toEqual(['near'])
+  it('a crowd is its highest member with the count', () => {
+    expect([...counts([sym('low', 50, 200), sym('high', 55, 600), sym('mid', 60, 400)])]).toEqual([['high', 3]])
   })
-  it('keeps clear of reserved symbols, except an `always` one (the obstacle setting the MSA)', () => {
-    const kept = declutterSymbols([
-      { id: 'mast', x: 20, halfW: 8, priority: 300 },
-      { id: 'limiting', x: 22, halfW: 8, priority: 1e9, always: true },
-    ], [{ x: 20, halfW: 6 }])
-    expect([...kept]).toEqual(['limiting'])
+  const sets = (id: string, x: number, tipFt: number, labelled = false) => sym(id, x, limitingRank(tipFt, labelled), { tipFt, setsMsa: true })
+  it('an obstacle setting the MSA goes first and stands for lower ones, but a higher one beside it is drawn too', () => {
+    expect([...counts([sym('lower', 50, 500), sets('sets', 52, 600)])]).toEqual([['sets', 2]])
+    expect([...counts([sym('higher', 50, 5000), sym('lower', 54, 500), sets('sets', 52, 600)])]).toEqual([['sets', 2], ['higher', 1]])
   })
-  it('keeps everything that is far enough apart', () => {
-    expect(declutterSymbols([{ id: 'a', x: 0, halfW: 8, priority: 0 }, { id: 'b', x: 50, halfW: 8, priority: 0 }]).size).toBe(2)
+  it('a wind farm where all set the MSA: none overlap, none is lost, the labelled (highest) one is drawn', () => {
+    const farm = Array.from({ length: 70 }, (_, i) => sets(`t${i}`, 100 + i, i === 30 ? 620 : 600 + (i % 7), i === 30))
+    const g = counts(farm)
+    const xs = farm.filter((f) => g.has(f.id)).map((f) => f.x).sort((a, b) => a - b)
+    for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(16)
+    expect(g.has('t30')).toBe(true)
+    expect(total(g)).toBe(70)
+  })
+  it('never counts one in a lower symbol', () => {
+    const all = Array.from({ length: 200 }, (_, i) => { const tip = 200 + ((i * 37) % 101) * 10; return i % 5 ? sym(`s${i}`, (i * 53) % 400, tip, { yields: i % 2 === 0 }) : sets(`s${i}`, (i * 53) % 400, tip) })
+    const g = counts(all, [{ x: 100, halfW: 6 }, { x: 300, halfW: 6 }])
+    for (const s of all) if (!g.has(s.id)) expect(all.some((o) => g.has(o.id) && o.tipFt >= s.tipFt && Math.abs(o.x - s.x) <= 40)).toBe(true)
+    expect(total(g)).toBe(200)
+  })
+  it('a landmark gives way to an aerodrome symbol but stays counted, or drawn when no group is near; an obstacle never does', () => {
+    const at = [{ x: 20, halfW: 6 }]
+    expect([...counts([sym('church', 20, 100, { yields: true }), sym('mast', 50, 300)], at)]).toEqual([['mast', 2]])
+    expect([...counts([sym('church', 20, 100, { yields: true }), sym('mast', 200, 300)], at)]).toEqual([['mast', 1], ['church', 1]])
+    expect([...counts([sym('mast', 20, 300)], at)]).toEqual([['mast', 1]])
+    expect([...counts([sym('tall church', 20, 400, { yields: true }), sym('mast', 50, 300)], at)]).toEqual([['mast', 1], ['tall church', 1]])
   })
 })
 
@@ -220,6 +218,27 @@ describe('profile zoom', () => {
     expect(clampProfileZoom(0.2, 390, 100)).toBe(1)
     expect(clampProfileZoom(1e6, 390, 100)).toBeCloseTo((MAX_PROFILE_PX_PER_NM * 100) / 390)
     expect(clampProfileZoom(NaN, 390, 100)).toBe(1)
+  })
+  it('on a phone the chart never becomes a bitmap Android refuses (100 MB), however long the route and deep the zoom', () => {
+    for (const [ratio, viewportW, height] of [[2.625, 411, 190], [3.5, 411, 190], [3.5, 411, 420], [4, 360, 700], [2, 1280, 500]] as const) {
+      const maxPlotW = maxBitmapPlotW(height, ratio, 50)
+      for (const totalNm of [5, 60, 90, 360, 780, 3000]) for (const zoom of [1, 3, 1e6]) {
+        const l = profileChartLayout({ viewportW, height, margin, totalNm, yMax: 5000, minPxPerNm: 30, zoom, maxPlotW })
+        expect(l.contentW * ratio * height * ratio * 4).toBeLessThanOrEqual(MAX_CHART_BITMAP_BYTES + 1)
+        expect(l.contentW).toBeGreaterThanOrEqual(viewportW)
+      }
+    }
+    // ordinary routes keep their width
+    expect(profileChartLayout({ viewportW: 411, height: 190, margin, totalNm: 150, yMax: 5000, minPxPerNm: 30, maxPlotW: maxBitmapPlotW(190, 3.5, 50) }).plotW).toBe(4500)
+  })
+  it('says which zoom it really applied: a taller panel allows less width than was asked for', () => {
+    const at = (height: number, zoom: number) => profileChartLayout({ viewportW: 411, height, margin, totalNm: 100, yMax: 5000, minPxPerNm: 30, zoom, maxPlotW: maxBitmapPlotW(height, 3.5, 50) })
+    const low = at(150, 2.5), tall = at(400, 2.5)
+    expect(low.zoom).toBeCloseTo(2.5)
+    expect(tall.zoom).toBeLessThan(2.5)
+    for (const l of [low, tall]) expect(l.basePlotW * l.zoom).toBeCloseTo(l.plotW)
+    // one step out from what is drawn makes the chart narrower at once
+    expect(at(400, tall.zoom / 1.5).plotW).toBeLessThan(tall.plotW)
   })
   it('keeps the anchored route position under the same viewport x', () => {
     const sl = scrollAfterZoom({ scrollLeft: 100, anchorPx: 200, plotLeft: 40, oldPlotW: 800, newPlotW: 1600, viewportW: 440, newContentW: 1650 })

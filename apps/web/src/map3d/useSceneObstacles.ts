@@ -1,16 +1,17 @@
 /** Obstacles, landmarks and other aircraft as 3D shapes at their real height. */
 import { useEffect } from 'react'
-import { obstacleColor } from '@open-vfr/shared/featureColors'
+import { obstacleColor, TRAFFIC_3D_COLOR } from '@open-vfr/shared/featureColors'
 import { effectiveHeight } from '@open-vfr/shared/obstacleHeights'
+import { LANDMARK_FULL_ZOOM, opacityWithoutKinds, POINT_SYMBOL_MINZOOM } from '@open-vfr/shared/pointSymbolStyle'
+import { baseLayerId } from '../utils/pointTiles'
 import type { Scene3dLayer } from './glLayer'
 import { FT_TO_M } from '@open-vfr/shared/scene3d/limits3d'
 import { aircraftSymbol, dropLines, landmarkModels, masts, MODELLED_LANDMARKS, type Landmark3d, type Mast3d } from '@open-vfr/shared/scene3d/pathMesh'
 import { distanceToPathM } from '@open-vfr/shared/scene3d/pathAirspace'
-import { TRAFFIC_3D_COLOR } from '@open-vfr/shared/featureColors'
-import { type TrafficLike } from '@open-vfr/shared/scene3d/sceneTags'
+import type { TrafficLike } from '@open-vfr/shared/scene3d/sceneTags'
 import { nearestSpots, type Spot } from '@open-vfr/shared/scene3d/spots'
 import type { PlannedRoute } from './plannedRoute'
-import { concat, layerIdsStarting, metresPerPx, originAt, terrainHeightM, type FollowView, type MLMap } from './sceneMap'
+import { concat, layerIdsStarting, metresPerPx, originAt, overridePaint, terrainHeightM, type FollowView, type MLMap } from './sceneMap'
 
 /** Drawn at most (nearest the view centre first). */
 const MAX_MASTS = 600
@@ -22,7 +23,15 @@ const CLEAN_CENTRE_M = 8_000
 const CLEAN_CENTRE_FLYING_M = 20_000
 const TRAFFIC_SPAN_M = 72
 
-const LANDMARK_ICONS = 'landmarks-icon', OBSTACLE_ICONS = 'obstacles-circle'
+const LANDMARK_SYMBOLS = 'landmarks-icon', OBSTACLE_SYMBOLS = 'obstacles-circle'
+/** Below this zoom the tiles hold only some of the landmarks: models of those few would look like all there are. */
+const LANDMARK_MODELS_MINZOOM = LANDMARK_FULL_ZOOM
+/** The flat layers of the landmarks and what makes each of them invisible. */
+const LANDMARK_OPACITY = {
+  'landmarks-icon': ['icon-opacity'],
+  'landmarks-badge': ['circle-opacity', 'circle-stroke-opacity'],
+  'landmarks-badge-count': ['text-opacity'],
+} as const
 const modelled: ReadonlySet<string> = new Set(MODELLED_LANDMARKS)
 
 const heightOf = (s: Spot) => effectiveHeight(s.kind, s.props.height_m as number | null, s.props.height_est_m as number | null).heightM
@@ -30,15 +39,20 @@ const heightOf = (s: Spot) => effectiveHeight(s.kind, s.props.height_m as number
 /** What the 2D obstacle and landmark layers show in view, as masts and models. */
 export function useSceneObstacles(map: MLMap | null, layer: Scene3dLayer, active: boolean, opts: {
   route: PlannedRoute; clean: boolean; flying: boolean; exaggeration: number; follow: FollowView; zoomStep: number
+  /** The layer switches: with one changed the shapes are worked out again, also when the view has not moved. */
+  obstaclesOn: boolean; landmarksOn: boolean
 }): void {
-  const { route, clean, flying, exaggeration, follow, zoomStep } = opts
+  const { route, clean, flying, exaggeration, follow, zoomStep, obstaclesOn, landmarksOn } = opts
   useEffect(() => {
     if (!map || !active) return
     let lastSpot = '', lastKey = ''
-    const inView = (prefix: string) => {
-      const layers = layerIdsStarting(map, prefix)
-      return layers.length ? map.queryRenderedFeatures(undefined, { layers }) : []
-    }
+    /** Every feature in the loaded tiles, not the drawn symbols: on the flat map one symbol stands for a whole crowd. */
+    const inView = (baseId: string, fromZoom: number) => layerIdsStarting(map, baseId)
+      .filter((id) => baseLayerId(id) === baseId && map.getLayoutProperty(id, 'visibility') !== 'none')
+      .flatMap((id) => {
+        const l = map.getLayer(id) as { source?: string; sourceLayer?: string } | undefined
+        return l?.source && map.getZoom() >= fromZoom ? map.querySourceFeatures(l.source, { sourceLayer: l.sourceLayer }) : []
+      })
     /** `settled`: the map is idle, so the terrain in view has loaded and a height of 0 is sea level. */
     const update = (settled: boolean) => {
       // Once settled, rebuilt only when the view has moved about a kilometre or changed zoom: in flight the map settles
@@ -51,19 +65,20 @@ export function useSceneObstacles(map: MLMap | null, layer: Scene3dLayer, active
       const wanted = (s: Spot, d: number) => !clean || d <= centreM || distanceToPathM(s.lng, s.lat, route.waypoints) <= CLEAN_ROUTE_M
       const base = (s: Spot) => terrainHeightM(map, s.lng, s.lat, exaggeration, settled) ?? (Number(s.props.elevation_m) || 0)
 
-      const obstacles = nearestSpots(inView(OBSTACLE_ICONS), c, MAX_MASTS, wanted)
+      const obstacles = nearestSpots(obstaclesOn ? inView(OBSTACLE_SYMBOLS, POINT_SYMBOL_MINZOOM) : [], c, MAX_MASTS, wanted)
       const taken = new Set(obstacles.map((s) => s.key))
-      const landmarks = nearestSpots(inView(LANDMARK_ICONS), c, MAX_LANDMARKS, (s, d) => modelled.has(s.kind) && !taken.has(s.key) && wanted(s, d))
-      const mastItems = obstacles.map((s): Mast3d => { const b = base(s); return { lng: s.lng, lat: s.lat, baseM: b, topM: b + heightOf(s), color: obstacleColor(s.kind) } })
+      const landmarks = nearestSpots(landmarksOn ? inView(LANDMARK_SYMBOLS, LANDMARK_MODELS_MINZOOM) : [], c, MAX_LANDMARKS, (s, d) => modelled.has(s.kind) && !taken.has(s.key) && wanted(s, d))
+      const mastItems = obstacles.map((s): Mast3d => { const b = base(s); return { lng: s.lng, lat: s.lat, baseM: b, topM: b + heightOf(s), color: obstacleColor(s.kind), rotor: s.kind === 'wind_turbine' } })
       const landmarkItems = landmarks.map((s): Landmark3d => ({ kind: s.kind, lng: s.lng, lat: s.lat, baseM: base(s), heightM: heightOf(s) }))
 
-      const key = [...mastItems, ...landmarkItems].map((m) => `${m.lng},${m.lat},${Math.round(m.baseM)}`).join('|')
+      const facing = Math.round(map.getBearing() / 30) * 30 // turbine rotors turn with the view, in steps
+      const key = [...mastItems, ...landmarkItems].map((m) => `${m.lng},${m.lat},${Math.round(m.baseM)}`).join('|') + (mastItems.some((m) => m.rotor) ? facing : '')
       if (key === lastKey) return
       lastKey = key
       const px = metresPerPx(map, follow)
       const origin = originAt(c.lng, c.lat)
       layer.setGeometry({
-        masts: masts(mastItems, origin, Math.max(10, px * 2.5)),
+        masts: masts(mastItems, origin, Math.max(10, px * 2.5), facing),
         landmarks: landmarkModels(landmarkItems, origin, Math.min(4, Math.max(1, px / 3))),
       }, origin)
     }
@@ -72,17 +87,14 @@ export function useSceneObstacles(map: MLMap | null, layer: Scene3dLayer, active
     update(false)
     map.on('idle', onIdle)
     return () => { map.off('idle', onIdle) }
-  }, [map, layer, active, route, clean, flying, exaggeration, follow, zoomStep])
+  }, [map, layer, active, route, clean, flying, exaggeration, follow, zoomStep, obstaclesOn, landmarksOn])
 
-  // The flat icons of modelled landmarks are hidden meanwhile (all of them in the clean view); a tap still finds them.
+  // The flat symbols of modelled landmarks are hidden meanwhile (all of them in the clean view); a tap still finds them.
   useEffect(() => {
     if (!map || !active) return
-    const done = new Set<string>()
-    const hide = clean ? 0 : ['case', ['in', ['get', 'kind'], ['literal', [...MODELLED_LANDMARKS]]], 0, 1]
-    const apply = () => { for (const id of layerIdsStarting(map, LANDMARK_ICONS)) if (!done.has(id)) { done.add(id); map.setPaintProperty(id, 'icon-opacity', hide as never) } }
-    apply()
-    map.on('styledata', apply) // another country's layers, added later
-    return () => { map.off('styledata', apply); for (const id of done) if (map.getLayer(id)) map.setPaintProperty(id, 'icon-opacity', undefined) }
+    const hidden = (own: unknown) => (clean ? 0 : opacityWithoutKinds(own, MODELLED_LANDMARKS))
+    return overridePaint(map, (id) => baseLayerId(id) in LANDMARK_OPACITY, (id) =>
+      Object.fromEntries(LANDMARK_OPACITY[baseLayerId(id) as keyof typeof LANDMARK_OPACITY].map((prop) => [prop, hidden])))
   }, [map, active, clean])
 }
 

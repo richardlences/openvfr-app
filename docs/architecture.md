@@ -142,15 +142,16 @@ Altitude filter: `AltitudeSlider` → `buildAltitudeFilter()` → `map.setFilter
 
 ### Obstacle Layers
 
-- `obstacles-circle` — MapLibre `symbol` layer. Canvas-drawn icons via `registerObstacleImages()` in `apps/web/src/utils/obstacleIcons.ts`. minzoom=9.
-  - Icon shapes: wind turbine (3-blade rotor + mast, amber), tower (lattice triangle + antenna, red), chimney (tapering stack, dark red), building (rect outline, grey), other (warning triangle, orange).
+- `obstacles-circle` — `symbol` layer: one real symbol per crowd of the same `kind`, the tallest one, with the number it stands for in `obstacles-badge` + `obstacles-badge-count`; `obstacles-hazard` (`symbol`) lies over it in flight: the same picture in red or amber (a turbine stays white with a red or amber edge) for those near the own altitude (`hazardFilter`, `hazardIconImage`; pictures from `@open-vfr/shared/hazardIcon`, never a disc or ring, which reads as a NOTAM). The groups come with the data (`n8`..`n15`, highest top `t<z>` per feature, `@open-vfr/shared/pointSymbolStyle`), nothing is grouped on the device; a file without them draws every symbol. A tap on a group zooms in until it splits (in flight it opens the card). Icons via `registerObstacleImages()` in `apps/web/src/utils/obstacleIcons.ts`. minzoom=8 (known low ones from z9 / z10).
+  - Properties of a grouped obstacle / landmark file, per whole zoom level z from 8 to 15: `n<z>` = drawn at z, stands for this many, itself included (missing: not drawn there; `n15` is on every feature, a file without it is not grouped). Obstacles also `t<z>` = highest top of the group in ft AMSL, only when another member reaches higher than the drawn one, and `e<z>` = 1 when that top rests on an estimated height. The tallest obstacle stands for a group, at most 2 NM from its members; one known to be lower than 90 m (zoom 8) or 60 m (zoom 9) has no symbol of its own there and only counts in a group near it. Landmarks: known 60 m or higher first, then a named one (a mast with `mast_type` lighting is a kind of its own), drawn where neither symbol nor number lands on another kind's symbol; below zoom 10 only lighthouses, water towers and 60 m or higher, low chimneys from 11, floodlights from 12. All are drawn (`n` = 1) from zoom 12 (obstacles) and 14 (landmarks).
+- `obstacles-label` — `obstacleMapLabel`: top AMSL rounded up (of the group), minzoom=10; highest first where not all fit; exact figures of a single one from z13.
+  - Icon shapes: wind turbine (tall slim tower + 3 tapered blades, white with a dark outline), tower (lattice mast, dark slate), chimney (tapering stack, dark slate), building (rect outline, grey), other (warning triangle, orange).
   - Icons drawn at 2× resolution onto `HTMLCanvasElement`, registered with `map.addImage(id, imageData, { pixelRatio: 2 })` inside `styledata` handler.
-- `obstacles-label` — elevation in feet with `'` suffix. minzoom=12.
 - License: CC BY-NC 4.0, © openAIP. Attribution required in UI.
 
 ### Landmark Layer
 
-- `landmarks-circle` + `landmarks-label` — OSM visual landmarks (churches, masts, windmills, water towers, chimneys, lighthouses). Canvas-drawn icons via `apps/web/src/utils/landmarkIcons.ts`. minzoom=12.
+- `landmarks-icon` (web) / `landmarks-circle` (native) + `landmarks-badge(-count)` — grouped like the obstacles; `landmarks-label` — names from z13. OSM visual landmarks (churches, masts, windmills, water towers, chimneys, lighthouses). `mast_type: lighting` marks a floodlight (own symbol and name via `landmarkKind`, `kind` stays mast); `height_est_m` is the data's estimate for a mast type known to be low. Icons via `apps/web/src/utils/landmarkIcons.ts`. minzoom=8 (below 10 only lighthouses, water towers and 60 m+). Colours: `LANDMARK_COLORS` in `@open-vfr/shared/featureColors`.
 - Deduplicated against OpenAIP at data-prep time (masts/chimneys within 200 m of an OpenAIP tower/chimney suppressed; windmills within 300 m of a wind_turbine suppressed).
 
 ### UI Controls
@@ -380,7 +381,7 @@ Pilot guide: `docs/guide/3d-view.md`. Code: `apps/web/src/map3d/` (MapLibre and 
 - **Other 3D content:** the route from `routePath3d` (the vertical profile's `plannedAltitudeLine`), with ribbon,
   curtain and drop lines; the obstacles the 2D obstacle layer shows in view (`queryRenderedFeatures`) as masts, using
   `effectiveHeight` for unknown heights; the landmarks the landmark layer shows as small models (`landmarkModels`; their
-  `landmarks-icon` symbols get `icon-opacity` 0 while 3D is on, so they stay tappable); line-like geometry is sized
+  `landmarks-icon` symbols and their badges get opacity 0 while 3D is on, so they stay tappable); line-like geometry is sized
   in screen pixels at the current zoom and rebuilt per half zoom level; live traffic at its altitude; the own aircraft (GPS, simulator or the route
   preview `useRoutePreview`, or a flight-log replay `useLogReplay`). A flight log shown on the map is drawn at its
   recorded altitudes (`flownPath3d`: pieces split at recording gaps, thinned to 2,500 points; ribbon + curtain in
@@ -780,6 +781,7 @@ OFM data is stale when `airac_cycle` doesn't match the current AIRAC (new cycle 
 | **FAA NMS-API** | NOTAMs (worldwide, incl. European series) | NMS-API via the api's NOTAM poller (`apps/api/src/notam.ts`) | FAA terms, credentials issued by the FAA | Delta poll every few minutes | Session required; account-wide rate limit. |
 | **OpenSky Network** | Live ADS-B traffic | OpenSky REST API (OAuth2) via `/api/traffic` | OpenSky terms (non-commercial) | Live | One server-side poller, credit-limited. |
 | **Open Glider Network** | Live FLARM / glider traffic, device privacy flags | APRS-IS `aprs.glidernet.org:14580`, OGN DDB | ODbL + OGN data usage rules | Live | Merged with OpenSky; DDB opt-outs honoured (`ognDdbPrivacy.ts`). |
+| **OpenSky aircraft database, OGN DDB** | Registration, type and model of traffic targets | CSV downloads, looked up by the api and sent with each target (`aircraftIdentity.ts`) | OpenSky: no licence stated, "as is"; DDB: ODbL | Checked weekly / daily | Nothing shown for DDB devices with `identified=N`. |
 | **Open-Meteo** | Model wind (surface + pressure levels), weather-station readings | `/api/open-meteo/` (api relay, `externalProxy.ts`) -> `api.open-meteo.com` | Data CC BY 4.0; free API non-commercial only | 15-min `current`, hourly series | Session + per-user caps + shared budget under the per-IP free tier. In-country points are answered from precomputed per-country weather grids when the deployment publishes them (`apps/api/src/wxGrid.ts`, `WX_GRID_SOURCES`, docs/self-hosting.md), so only the rest uses the free budget. |
 | **OpenTopoData** (`eudem25m`) | Terrain profile / live ground elevation | `/api/elevation/` (api relay) -> `api.opentopodata.org` | EU-DEM v1.1 (Copernicus): name the source, "produced with funding by the European Union", state adaptations, no implied EU endorsement | Static data, 7-day relay cache | Public API limit 1 call/s, 1 000/day shared. When it can't answer at once the relay answers from the deployment's own hillshade DEM (`apps/api/src/demElevation.ts`, `ELEVATION_DEM_SOURCES`). In flight the apps ask their own DEM first (live ground elevation, look-ahead profile) and fall back to the local DEM offline. |
 | **Natural Earth** | Country outlines (NOTAM region scoping) | Bundled `apps/api/src/country-outlines.json` | Public domain | Static | 1:10m Admin 0, simplified. |
