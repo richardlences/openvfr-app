@@ -149,6 +149,14 @@
   font-weight: 600;
 }
 
+/* The advisor's full sentence under the Suggested row (MSA, floor, options). */
+.adviceText {
+  padding: 0 12px 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 /* ── Footer ──────────────────────────────────────────────────────────────── */
 .footer {
   display: flex;

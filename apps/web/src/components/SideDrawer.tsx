@@ -96,6 +96,8 @@ interface Props {
   activeRouteId: string
   onActiveRouteIdChange: (id: string) => void
   onSetLegOverride: (idx: number, override: LegOverride) => void
+  /** Replaces every leg override in one undoable change (the Apply suggested levels action). */
+  onSetLegOverrides?: (next: LegOverride[]) => void
   onSetWaypointNote: (wpIdx: number, note: string) => void
   onSetWaypointFuelStop?: (wpIdx: number, on: boolean) => void
   /** METAR/TAF stations along the route (crosswind check in the pre-flight check). */
@@ -186,7 +188,7 @@ function SideDrawer({
   checking,
   onRefresh,
   waypoints, legOverrides, extending, onStopExtending, selectedLeg, onSelectLeg, onFindDestination,
-  onUndo, onRedo, canUndo, canRedo, onClear, onReplace, onLoadRoute, activeRouteId, onActiveRouteIdChange, onSetLegOverride, onSetWaypointNote, onSetWaypointFuelStop, routeWeatherStations,
+  onUndo, onRedo, canUndo, canRedo, onClear, onReplace, onLoadRoute, activeRouteId, onActiveRouteIdChange, onSetLegOverride, onSetLegOverrides, onSetWaypointNote, onSetWaypointFuelStop, routeWeatherStations,
   onAddToRoute, onInsertInRoute,
   selectedAircraftId, selectedAircraftProfile, tafWarnIcaos, onSelectAircraft,
   onFlyTo,
@@ -377,6 +379,7 @@ function SideDrawer({
                       onReplace={onReplace}
                       onFindDestination={onFindDestination}
                       onSetLegOverride={onSetLegOverride}
+                      onSetLegOverrides={onSetLegOverrides}
                       onSetWaypointNote={onSetWaypointNote}
                       onSetWaypointFuelStop={onSetWaypointFuelStop}
                       defaultAltFt={selectedAircraftProfile?.cruiseAltFt || undefined}

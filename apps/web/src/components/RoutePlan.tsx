@@ -1,5 +1,5 @@
 import { parseDecimal } from '@open-vfr/shared/parseDecimal'
-import { Fragment, useState, useRef, useEffect, useContext } from 'react'
+import { Fragment, useState, useRef, useEffect, useContext, useMemo } from 'react'
 import { bearingDeg, magneticBearingDeg, distanceNm, type RouteWaypoint } from '../utils/routeCalc'
 import { localTimeNote, parseUtcInput, utcInputValue } from '../utils/utcInput'
 import type { LegOverride } from '../db/index'
@@ -10,7 +10,7 @@ import { type Units, DEFAULT_UNITS, nmToDisplay, distLabel, ktsToDisplay, displa
 import { useAlternate, type GlobalWind } from '../db/useSettings'
 import LegPropsPanel from './LegPropsPanel'
 import type { RouteWinds } from '../hooks/useRouteWinds'
-import { useLegMsa } from '../hooks/useLegMsa'
+import { useLegAdvice } from '../hooks/useLegAdvice'
 import { legBelowMsa, legMsaApplies } from '@open-vfr/shared/legLevelDrag'
 import { loadCountryGeojson, activeCountriesKey } from '@open-vfr/shared/countryData'
 import css from './RoutePlan.module.css'
@@ -18,7 +18,7 @@ import { formatMinSec } from '../utils/durationLabels'
 import { RouteCloseContext } from './routeCloseContext'
 import { downloadFile } from '../utils/downloadFile'
 import { resolveGpxPoint } from '../utils/gpxLookup'
-import { IconX, IconKeyboard, IconArrowBackUp, IconArrowForwardUp, IconDots, IconSearch, IconArrowsExchange, IconFileExport, IconDownload, IconUpload } from '@tabler/icons-react'
+import { IconX, IconKeyboard, IconArrowBackUp, IconArrowForwardUp, IconDots, IconSearch, IconArrowsExchange, IconFileExport, IconDownload, IconUpload, IconArrowUp } from '@tabler/icons-react'
 
 // ---------------------------------------------------------------------------
 // Reorder helper — moves the waypoint at `from` to position `to`.
@@ -163,6 +163,8 @@ interface Props {
   onClear:      () => void
   onReplace:    (wps: RouteWaypoint[]) => void
   onSetLegOverride: (idx: number, override: LegOverride) => void
+  /** Replaces every leg override in one undoable change (the Apply suggested levels action). */
+  onSetLegOverrides?: (next: LegOverride[]) => void
   /** Altitude (ft) assumed for legs without an altitude override: the selected aircraft's cruise altitude. Used for the IAS→TAS conversion. */
   defaultAltFt?: number
   /** Cruise IAS (kt) of the selected aircraft: speed for legs without their own override. */
@@ -184,7 +186,7 @@ interface Props {
   onSelectLeg?: (leg: number | null) => void
 }
 
-export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination, onExportIcao, exportIcaoNeedsAircraft, waypoints, tafWarnIcaos = [], legOverrides, units = DEFAULT_UNITS, onUndo, onRedo, canUndo = false, canRedo = false, onClear, onReplace, onSetLegOverride, onSetWaypointNote, onSetWaypointFuelStop, defaultAltFt, defaultSpeedKts, takeoffTime, setTakeoffTime, globalWind, setGlobalWind, routeWinds }: Props) {
+export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination, onExportIcao, exportIcaoNeedsAircraft, waypoints, tafWarnIcaos = [], legOverrides, units = DEFAULT_UNITS, onUndo, onRedo, canUndo = false, canRedo = false, onClear, onReplace, onSetLegOverride, onSetLegOverrides, onSetWaypointNote, onSetWaypointFuelStop, defaultAltFt, defaultSpeedKts, takeoffTime, setTakeoffTime, globalWind, setGlobalWind, routeWinds }: Props) {
   const [kbInput, setKbInput] = useState('')
   const [kbError, setKbError] = useState('')
   const [kbLoading, setKbLoading] = useState(false)
@@ -239,9 +241,40 @@ export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination,
   const kbRef        = useRef<HTMLInputElement>(null)
   const gpxInputRef  = useRef<HTMLInputElement>(null)
   const [alternate, setAlternate] = useAlternate()
-  const { legMsa, spans: msaSpans, totalNm: msaTotalNm } = useLegMsa(waypoints)
+  const { legMsa, spans: msaSpans, totalNm: msaTotalNm, advice, adviceNoAirspace } = useLegAdvice(waypoints, legOverrides, defaultAltFt)
   // Planned level of a leg: its own override, else the route/aircraft default.
   const legPlannedAlt = (i: number) => legOverrides[i]?.altFt ?? defaultAltFt ?? 3500
+  // Legs the "Apply suggested levels" action would set: the advisor's plain
+  // answers that differ from what is planned now. Split and conflict legs are
+  // never auto-set — they need the pilot's decision, and each leg's editor
+  // says what to do there.
+  const suggestedChanges = useMemo(() => {
+    if (!advice) return []
+    const out: { legIndex: number; altFt: number }[] = []
+    for (const a of advice) {
+      if (a.advice.kind !== 'ok') continue
+      // The advice follows the settled route: a leg added a moment ago may
+      // not be in it yet, so only what still exists is ever written.
+      if (a.leg - 1 >= waypoints.length - 1) continue
+      if (a.advice.suggestedFt !== legPlannedAlt(a.leg - 1)) out.push({ legIndex: a.leg - 1, altFt: a.advice.suggestedFt })
+    }
+    return out
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [advice, legOverrides, defaultAltFt, waypoints.length])
+  const [levelsNote, setLevelsNote] = useState<string | null>(null)
+  useEffect(() => { setLevelsNote(null) }, [waypoints])
+  const applySuggestedLevels = () => {
+    if (!advice || !onSetLegOverrides || suggestedChanges.length === 0) return
+    const next = [...legOverrides]
+    for (const c of suggestedChanges) next[c.legIndex] = { ...(next[c.legIndex] ?? {}), altFt: c.altFt }
+    onSetLegOverrides(next)
+    const left = advice.filter((a) => a.advice.kind !== 'ok' && a.leg - 1 < waypoints.length - 1)
+    const set = `${suggestedChanges.length} leg${suggestedChanges.length > 1 ? 's' : ''}`
+    setLevelsNote(left.length > 0
+      ? `Levels set on ${set}. Not set: ${left.map((a) => `leg ${a.leg}`).join(', ')} — open ${left.length > 1 ? 'those legs' : 'it'} for what to do there.`
+      : `Levels set on ${set}.`)
+    setShowMenu(false)
+  }
   const legIsBelowMsa = (i: number) =>
     msaSpans[i] != null && legBelowMsa(msaSpans[i], msaTotalNm, legPlannedAlt(i), legMsa[i] ?? 0)
   // Local string inputs for WND row (display-unit)
@@ -425,6 +458,18 @@ export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination,
                     onClick={() => { onFindDestination(); setShowMenu(false) }}><IconSearch size={14} aria-hidden="true" />Find a destination…</button>
                 )}
                 <button className={css.menuItem} onClick={() => { onReplace([...waypoints].reverse()); setShowMenu(false) }} disabled={waypoints.length < 2}><IconArrowsExchange size={14} aria-hidden="true" />Reverse</button>
+                {onSetLegOverrides && (
+                  <button className={css.menuItem}
+                    title={!advice
+                      ? adviceNoAirspace ? 'The airspace data did not load, so no level can be suggested' : 'The suggested levels are still being worked out'
+                      : suggestedChanges.length === 0
+                        ? 'Every leg is already at its suggested level'
+                        : 'Set each leg to the level that clears the terrain and stays below controlled airspace where it can. Legs that need a level change on the way, or a clearance, are left for you to decide.'}
+                    onClick={applySuggestedLevels}
+                    disabled={!advice || suggestedChanges.length === 0}>
+                    <IconArrowUp size={14} aria-hidden="true" />Apply suggested levels{advice && suggestedChanges.length > 0 ? ` (${suggestedChanges.length})` : ''}
+                  </button>
+                )}
                 {onExportIcao && (
                   <button className={css.menuItem} title={exportIcaoNeedsAircraft ? 'Select an aircraft first: the plan needs its speed, equipment and registration' : 'Build the ICAO flight plan text for this route and aircraft'}
                     onClick={() => { onExportIcao(menuBtnRef.current); setShowMenu(false) }} disabled={waypoints.length < 2 || !!exportIcaoNeedsAircraft}><IconFileExport size={14} aria-hidden="true" />Export ICAO flight plan…{exportIcaoNeedsAircraft ? ' (select an aircraft)' : ''}</button>
@@ -457,6 +502,7 @@ export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination,
         </div>
       )}
       {kbError && <p className={css.kbError}>{kbError}</p>}
+      {levelsNote && <p className={css.levelsNote}>{levelsNote}</p>}
 
       {/* ── Takeoff Date/Time ───────────────────────────────────────── */}
       <div className={css.depRow}>
@@ -665,6 +711,9 @@ export default function RoutePlan({ selectedLeg, onSelectLeg, onFindDestination,
                           defaultAltFt={defaultAltFt}
                           msaFt={legMsa[i] ?? 0}
                           msaApplies={msaSpans[i] != null && legMsaApplies(msaSpans[i], msaTotalNm)}
+                          advice={advice?.[i] ?? null}
+                          adviceNoAirspace={adviceNoAirspace}
+                          adviceLoading={!advice?.[i] && !adviceNoAirspace}
                           defaultSpeedKts={defaultSpeedKts}
                           globalWind={globalWind}
                           forecastWind={forecastWinds[i] ?? null}

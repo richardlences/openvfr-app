@@ -61,6 +61,43 @@ and its **MSA**. If the level is below the MSA a warning shows with a
 button to set the level to the MSA. **Reset** drops a manual wind and goes
 back to global or forecast wind.
 
+## Suggested levels
+
+Each leg's panel also shows a **suggested level**: the lowest altitude
+that is at or above the MSA, keeps 200 ft below the lowest controlled
+airspace floor above the leg where that is possible, and is a VFR
+cruising level (odd thousands + 500 ft on easterly magnetic tracks, even
+thousands + 500 ft on westerly, above 3,000 ft over the ground) —
+rounded to 500 ft. The full sentence under it says what the level is
+based on: the MSA and what sets it, the floor and the airspace's class
+and frequency.
+
+- **A level that fits:** the **Use … ft** button fills it into the
+  altitude field; you then apply it like any edit.
+- **No single level fits the leg** (the floor starts or ends part-way
+  along): the advice gives a level per part and where to change — add a
+  route point where the level changes — or asks for a clearance to fly
+  one level throughout.
+- **Terrain clearance reaches the floor:** no altitude is both safe over
+  terrain and outside the airspace, so nothing is suggested. The advice
+  names the airspace and its frequency to ask for a clearance, and where
+  it covers the leg, or to route around it. The **Use … ft** button then
+  fills the level that needs the clearance.
+- Airspace is only listed up to 12,500 ft: on a leg whose lowest
+  controlled floor is above that, the suggestion is based on terrain alone.
+- Near departure and destination the MSA is not applied (climb and
+  descend by the published procedures), and the advice says so.
+- Without terrain data the leg says so instead of suggesting anything;
+  if the airspace data of the route's countries has not loaded, no
+  suggestion is given at all.
+
+**Apply suggested levels** sets every leg with a fitting suggestion to
+it in one change (one undo step): in the web app's route section menu
+(⋯), and as a card on the native Plan screen. Legs that need a level
+change on the way, or a clearance, are never changed by it — the native
+card lists them; on the web app a note after applying says which legs
+were left, and each leg's panel has the full advice.
+
 ## Takeoff time, wind and alternate
 
 - **Departure:** set a planned takeoff date and time (UTC). Wind forecasts
@@ -94,7 +131,9 @@ the obstacle clearance, rounded up to 100 ft (the MSA margins in Settings;
 by default 5 NM either side, 800 ft and 1,000 ft, see
 [Virtual Radar](./virtual-radar.md#msa-and-margins)). You are told when it happens. Legs you
 set yourself, or whose endpoints you only moved, are not changed (the
-pre-flight check still flags them).
+pre-flight check still flags them). This only looks at terrain and
+obstacles, not airspace — where the raised level meets a floor, the
+[suggested level](#suggested-levels) and the pre-flight check say so.
 
 ## Pre-flight checks
 

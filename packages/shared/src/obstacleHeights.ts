@@ -17,6 +17,8 @@
  * the few recorded heights are mostly old, shorter turbines).
  */
 
+import type { MsaTip } from './legAltitudes'
+
 export const ESTIMATED_HEIGHT_M: Readonly<Record<string, number>> = {
   wind_turbine: 200,
   tower: 91,
@@ -122,4 +124,34 @@ export function obstacleTipsForMsa(
     out.push({ distNm: l.distNm, elevationFt: Math.round(base + h.heightM * FT_PER_M), estimated: h.estimated })
   }
   return out
+}
+
+/** What msaTipsFromProfile reads off an obstacle or landmark marker. */
+type MsaTipSource = { distNm: number; kind: string; name: string; lateralNm?: number }
+
+/**
+ * The obstacle/landmark tops as the altitude advisor names them: kind, name
+ * and (for obstacles) the distance off the track, in the same order as
+ * obstacleTipsForMsa — obstacles first, then landmarks. Both the apps' plan
+ * screens and the API briefing build their MSA-cause words from this, so the
+ * same mast is named the same way everywhere.
+ */
+export function msaTipsFromProfile(
+  obstacles: readonly MsaTipSource[],
+  landmarks: readonly MsaTipSource[],
+  tips: readonly { distNm: number; elevationFt: number; estimated: boolean }[],
+): MsaTip[] {
+  return tips.map((t, k) => {
+    const o = obstacles[k]
+    const l = o ? undefined : landmarks[k - obstacles.length]
+    const src = o ?? l
+    return {
+      distNm: t.distNm,
+      tipFt: t.elevationFt,
+      estimated: t.estimated,
+      kind: src?.kind ?? 'obstacle',
+      name: src?.name ?? '',
+      ...(o?.lateralNm != null ? { lateralNm: o.lateralNm } : {}),
+    }
+  })
 }

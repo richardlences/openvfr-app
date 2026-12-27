@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { effectiveHeight, obstacleTipsForMsa, obstacleLabelExpression, ESTIMATED_HEIGHT_M, FT_PER_M } from './obstacleHeights'
+import { effectiveHeight, obstacleTipsForMsa, msaTipsFromProfile, obstacleLabelExpression, ESTIMATED_HEIGHT_M, FT_PER_M } from './obstacleHeights'
 
 describe('effectiveHeight', () => {
   it('keeps a known height', () => {
@@ -51,6 +51,27 @@ describe('limitingObstacleLabel', () => {
   it('drops a leading code and shortens long names', () => {
     expect(limitingObstacleLabel('tower', '70939S1 - Vaxtuna', 500, false)).toBe('Vaxtuna 500 ft')
     expect(limitingObstacleLabel('tower', 'A very long mast name indeed', 500, false)).toBe('A very long mast… 500 ft')
+  })
+})
+
+describe('msaTipsFromProfile', () => {
+  it('carries kind, name and the track distance in the tips order (obstacles, then landmarks)', () => {
+    const obstacles = [{ distNm: 5, kind: 'tower', name: 'OBS-1 - Vaxtuna', lateralNm: 0.4 }]
+    const landmarks = [{ distNm: 8, kind: 'church', name: 'Vaxtuna church' }]
+    const tips = [
+      { distNm: 5, elevationFt: 1480, estimated: false },
+      { distNm: 8, elevationFt: 900, estimated: true },
+    ]
+    expect(msaTipsFromProfile(obstacles, landmarks, tips)).toEqual([
+      { distNm: 5, tipFt: 1480, estimated: false, kind: 'tower', name: 'OBS-1 - Vaxtuna', lateralNm: 0.4 },
+      { distNm: 8, tipFt: 900, estimated: true, kind: 'church', name: 'Vaxtuna church' },
+    ])
+  })
+  it('survives a tips/markers mismatch without inventing a kind or name', () => {
+    expect(msaTipsFromProfile([], [{ distNm: 3, kind: 'mast', name: 'M' }], [{ distNm: 3, elevationFt: 700, estimated: true }]))
+      .toEqual([{ distNm: 3, tipFt: 700, estimated: true, kind: 'mast', name: 'M' }])
+    expect(msaTipsFromProfile([], [], [{ distNm: 1, elevationFt: 10, estimated: false }]))
+      .toEqual([{ distNm: 1, tipFt: 10, estimated: false, kind: 'obstacle', name: '' }])
   })
 })
 

@@ -18,6 +18,8 @@ import { buildVirtualRadarProfile, applyTerrainToBands, terrainForLimits, type V
 import { computeWarnings, type PreflightUnavailable, type PreflightWarning } from '@open-vfr/shared/preflightWarnings'
 import { computePrompts, type PreflightPrompt } from '@open-vfr/shared/preflightPrompts'
 import { resolveMsaMargins } from '@open-vfr/shared/msaMargins'
+import { routeLegAltitudes, type LegAltitude } from '@open-vfr/shared/legAltitudes'
+import { legSpans } from '@open-vfr/shared/legLevelDrag'
 import { resolveAirspaceLevels } from '@open-vfr/shared/airspaceAlertLevel'
 import { notamRegionsFor } from '@open-vfr/shared/notamRegionScope'
 import { isIfrOnly } from '@open-vfr/shared/notamRelevance'
@@ -57,6 +59,10 @@ export interface PreflightCheck {
   notamPeriod: string | null
   /** The route the warnings were computed for (places in them are along this route). */
   waypoints: RouteWaypoint[]
+  /** The altitude advisor per leg (suggested level, floors, split/conflict answers); null
+   *  while its inputs load or when the airspace file failed — no advice then, never one
+   *  that ignores the airspace. Same engine as the briefing and the assistant. */
+  legAltitudes: LegAltitude[] | null
 }
 
 export function usePreflightCheck(opts: {
@@ -194,6 +200,19 @@ export function usePreflightCheck(opts: {
     )
   }, [profile, msa, aircraft, waypoints, legOverrides, aircraftId, legWinds, margins, airspaceLevels, aerodromeGeo, vfrNotams, airspaceGeo, etaMs, areaWindow, closures, airspaceFailed, aerodromesFailed, notamCheck.notams, notamCheck.notamWindow, opts.surfaceWinds, opts.surfaceTempsC, opts.surfaceTafs, opts.routeReview, mefGrids, lakes])
 
+  // The altitude advisor: the same bands and MSA the warnings used, each leg at
+  // the level the pilot planned for it. No advice without the airspace file:
+  // a level that ignores the airspace would be exactly wrong.
+  const legAltitudes = useMemo<LegAltitude[] | null>(() => {
+    if (!profile || !rawProfile || !msa.ready || airspaceFailed) return null
+    return routeLegAltitudes({
+      waypoints, spans: legSpans(rawProfile.altitudeProfile), bands: profile.airspaceBands,
+      legMsaFt: msa.legMsa, msaPts: msa.msaPts, totalNm: profile.totalNm,
+      terrain: msa.terrain, corridorFt: msa.corridorFt, tips: msa.tips,
+      margins: resolveMsaMargins(margins),
+    })
+  }, [profile, rawProfile, msa, airspaceFailed, waypoints, margins])
+
   // Route coverage: countries without OpenVFR data at all (served list), and served route countries whose aviation data
   // is not on the device or is stored from an ended cycle. Online, the automatic save fills the device within seconds
   // and these prompts go away by themselves (dataTick: stored files changed); offline they stay, which is the point.
@@ -214,5 +233,5 @@ export function usePreflightCheck(opts: {
     [waypoints, legWinds, windsLoading, served, aerodromeGeo, device, mapGaps, settings.onlineMapInFlight],
   )
 
-  return { warnings, prompts, loading: active && (!msa.ready || !profile || notamCheck.pending), notamPeriod: notamCheck.periodText, waypoints }
+  return { warnings, prompts, loading: active && (!msa.ready || !profile || notamCheck.pending), notamPeriod: notamCheck.periodText, waypoints, legAltitudes }
 }

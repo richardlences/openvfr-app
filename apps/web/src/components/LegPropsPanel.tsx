@@ -8,6 +8,8 @@ import css from './LegPropsPanel.module.css'
 import { iasToTas } from '@open-vfr/shared/airspeed'
 import { IconX } from '@tabler/icons-react'
 import { formatMinSec } from '../utils/durationLabels'
+import { formatNumber } from '@open-vfr/shared/formatNumber'
+import type { LegAltitude } from '@open-vfr/shared/legAltitudes'
 
 interface Props {
   legIndex: number
@@ -24,6 +26,12 @@ interface Props {
   msaFt?: number
   /** False near departure/destination, where flying below MSA is normal. */
   msaApplies?: boolean
+  /** The altitude advisor's picture of this leg (its `advice`, with the MSA, floors and suggestion); null while it loads. */
+  advice?: LegAltitude | null
+  /** The airspace data of the route's countries did not load: no level is suggested. */
+  adviceNoAirspace?: boolean
+  /** No suggestion for this leg yet: the inputs are loading, or the advice has not caught up with a just-added leg. */
+  adviceLoading?: boolean
   /** Cruise IAS (kt) of the selected aircraft, used when the leg has no speed of its own. */
   defaultSpeedKts?: number
   /** Session-wide manual wind — used when the leg has no override of its own. */
@@ -51,7 +59,7 @@ function parseField(val: string): number | undefined {
 
 export default function LegPropsPanel({
   legIndex, fromName, toName, distNm, trueBrg, magBrg,
-  override, units = DEFAULT_UNITS, defaultAltFt, msaFt, msaApplies = true, defaultSpeedKts, globalWind, forecastWind, forecastLoading, wpNote, onSaveNote, fuelStop = false, onSetFuelStop, onSave, onClose,
+  override, units = DEFAULT_UNITS, defaultAltFt, msaFt, msaApplies = true, advice, adviceNoAirspace, adviceLoading, defaultSpeedKts, globalWind, forecastWind, forecastLoading, wpNote, onSaveNote, fuelStop = false, onSetFuelStop, onSave, onClose,
 }: Props) {
   const [altFt,    setAltFt]    = useState(override.altFt    != null ? String(override.altFt)    : '')
   // Speed field is stored in kts internally; display in selected speed unit.
@@ -245,6 +253,47 @@ export default function LegPropsPanel({
           </div>
         )
       })()}
+
+      {/* The advisor's suggested level for this leg: the MSA, the controlled
+          floor above it and the VFR cruising levels in one answer, with a
+          one-tap fill of the field above (the pilot still applies it). */}
+      {advice ? (() => {
+        const a = advice.advice
+        const headline =
+          a.kind === 'ok' ? `${formatNumber(a.suggestedFt)} ft`
+          : a.kind === 'split' ? 'a level change on the way'
+          : a.kind === 'conflict' ? `no level fits — ${formatNumber(a.suggestedFt)} ft needs a clearance`
+          : 'no terrain data'
+        const belowMsa = advice.msaApplies && (parseField(altFt) ?? defaultAltFt ?? 3500) < advice.msaFt
+        return (
+          <>
+            <div className={css.derived}>
+              <span className={belowMsa ? css.msaWarn : undefined}>
+                <span className={css.infoLabel}>Suggested</span> {headline}
+              </span>
+              {a.kind === 'ok' && (
+                <button type="button" onClick={() => setAltFt(String(a.suggestedFt))} title="Set this leg's altitude to the suggested level (then Apply)">
+                  Use {formatNumber(a.suggestedFt)} ft
+                </button>
+              )}
+              {a.kind === 'conflict' && (
+                <button type="button" onClick={() => setAltFt(String(a.suggestedFt))} title="Fill the level that needs a clearance, after you have asked for one (then Apply)">
+                  Use {formatNumber(a.suggestedFt)} ft
+                </button>
+              )}
+            </div>
+            <div className={css.adviceText}>{a.text}</div>
+          </>
+        )
+      })() : adviceNoAirspace ? (
+        <div className={css.derived}>
+          <span className={css.infoLabel}>Suggested level unavailable — airspace data not loaded</span>
+        </div>
+      ) : adviceLoading ? (
+        <div className={css.derived}>
+          <span className={css.infoLabel}>Suggested level …</span>
+        </div>
+      ) : null}
 
       {/* Derived TAS + GS + ETE */}
       {(gs != null || eteMin != null) && (

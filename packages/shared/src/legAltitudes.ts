@@ -18,7 +18,7 @@
 import type { RouteWaypoint } from './routeCalc'
 import { magneticBearingDeg } from './routeCalc'
 import type { AirspaceCrossSection, MsaPoint, TerrainPoint } from './virtualRadarCalc'
-import type { LegSpan } from './legLevelDrag'
+import { legMsaApplies, type LegSpan } from './legLevelDrag'
 import { isClasslessControlled, needsClearance, TEMPORARY_RESERVED_CLASSES } from './airspaceColors'
 
 /** Restricted classes (the profile bands already carry the display class: danger areas are 'R'). */
@@ -375,5 +375,48 @@ export function legAltitudes(input: LegAltitudesInput): LegAltitude[] {
       planned, notes,
       advice,
     }
+  })
+}
+
+/**
+ * legAltitudes for a planned route from the pieces the plan screens already
+ * hold: the per-leg MSA, its samples and margins from their MSA hook, the
+ * terrain samples it was built from, and the terrain-lifted airspace bands
+ * (what the chart and the pre-flight check draw). The spans are the
+ * override-aware profile's, so each leg's `altFt` is the level the pilot
+ * planned — the same spans the briefing builds. The apps' "suggested level"
+ * row and the API briefing both go through here, so they can never disagree.
+ */
+export function routeLegAltitudes(input: {
+  waypoints: readonly RouteWaypoint[]
+  /** One span per leg, `altFt` = the planned level (legSpans of the override-aware profile). */
+  spans: readonly LegSpan[]
+  /** Terrain-lifted airspace cross-sections over the route. */
+  bands: readonly AirspaceCrossSection[]
+  /** Per-leg MSA (useLegMsa's legMsa), 0 = unknown. */
+  legMsaFt: readonly number[]
+  /** MSA samples along the route (useLegMsa's msaPts). */
+  msaPts: readonly MsaPoint[]
+  /** Route length in NM (the MSA hook's totalNm). */
+  totalNm: number
+  /** Terrain samples (useLegMsa's terrain). */
+  terrain: readonly TerrainPoint[]
+  /** Highest grid terrain per terrain sample's stretch of the corridor (useLegMsa's corridorFt). */
+  corridorFt?: readonly (number | null)[]
+  /** Obstacle and landmark tops (useLegMsa's tips): names what sets the MSA. */
+  tips?: readonly MsaTip[]
+  margins?: { terrainClearanceFt: number; obstacleClearanceFt: number; abeamNm: number }
+}): LegAltitude[] {
+  return legAltitudes({
+    waypoints: input.waypoints,
+    spans: input.spans,
+    bands: input.bands,
+    legMsaFt: input.legMsaFt,
+    msaApplies: input.spans.map((s) => legMsaApplies(s, input.totalNm)),
+    msaPts: input.msaPts,
+    terrain: input.terrain,
+    ...(input.corridorFt != null ? { corridorFt: input.corridorFt } : {}),
+    ...(input.tips != null ? { tips: input.tips } : {}),
+    ...(input.margins != null ? { margins: input.margins } : {}),
   })
 }

@@ -36,9 +36,9 @@ import {
   getMsaLookup, terrainAt, distanceAlongRouteNm, type TerrainPoint,
 } from '@open-vfr/shared/virtualRadarCalc'
 import { computeWarnings, type PreflightWarning } from '@open-vfr/shared/preflightWarnings'
-import { obstacleTipsForMsa } from '@open-vfr/shared/obstacleHeights'
-import { legSpans, legMsaList, legMsaApplies } from '@open-vfr/shared/legLevelDrag'
-import { legAltitudes, type LegAltitude } from '@open-vfr/shared/legAltitudes'
+import { obstacleTipsForMsa, msaTipsFromProfile } from '@open-vfr/shared/obstacleHeights'
+import { legSpans, legMsaList } from '@open-vfr/shared/legLevelDrag'
+import { routeLegAltitudes, type LegAltitude } from '@open-vfr/shared/legAltitudes'
 import { resolveMsaMargins, type MsaMargins } from '@open-vfr/shared/msaMargins'
 import type { AirspaceAlertLevels } from '@open-vfr/shared/airspaceAlertLevel'
 import type { MefGrid } from '@open-vfr/shared/mefGrid'
@@ -349,18 +349,13 @@ async function terrainAndLegs(
   if (terrainSource === 'grid') limits.push('Terrain is from the maximum-elevation grid (highest point per ~460 m cell): the minimum safe altitudes are conservative; airspace limits given above ground are taken as low (floor) and as high (ceiling) as the ground there allows.')
   if (terrainSource === 'none') limits.push('No terrain data for this route: minimum safe altitude not checked; airspace floors given above ground are taken from sea level, and ceilings given above ground as open (99,900 ft).')
 
-  const legs = legAltitudes({
+  const legs = routeLegAltitudes({
     waypoints, spans, bands: profile.airspaceBands, legMsaFt: legMsa, msaPts,
-    msaApplies: spans.map(sp => legMsaApplies(sp, profile.totalNm)),
+    totalNm: profile.totalNm,
     terrain: msaTerrain.pts,
     corridorFt: msaTerrain.corridorFt,
     margins,
-    // Same order as obstacleTipsForMsa: obstacles, then landmarks.
-    tips: tips.map((t, k) => {
-      const o = profile.obstacles[k]
-      const l = o ? undefined : profile.landmarks[k - profile.obstacles.length]
-      return { distNm: t.distNm, tipFt: t.elevationFt, estimated: t.estimated, kind: o?.kind ?? l?.kind ?? 'obstacle', name: o?.name ?? l?.name ?? '', ...(o ? { lateralNm: o.lateralNm } : {}) }
-    }),
+    tips: msaTipsFromProfile(profile.obstacles, profile.landmarks, tips),
   })
   return { profile, msaPts, legs, spans, terrainSource, demPts, grids }
 }

@@ -121,6 +121,15 @@
   margin: 0;
 }
 
+/* Result of the "Apply suggested levels" action: what was set and what was
+   deliberately left for the pilot (a level change or a clearance). */
+.levelsNote {
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 2px 10px 6px;
+  margin: 0;
+}
+
 /* ── Pilot-log table ─────────────────────────────────────────────────────
    A real table: columns size to their content and can never overlap; the
    waypoint column takes the remaining width (width:100% + max-width:0 lets

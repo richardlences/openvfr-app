@@ -622,6 +622,29 @@ export function PlanScreen() {
     surfaceTafs,
     routeReview,
   })
+  // The advisor's levels that differ from what is planned: what the "Apply
+  // suggested levels" action would set. Split and conflict legs are never
+  // auto-set — the pilot decides those, and the plan screen says what to do.
+  const suggestedLevels = useMemo(() => {
+    const advice = preflight.legAltitudes
+    if (!advice) return []
+    const out: { legIndex: number; altFt: number }[] = []
+    for (const l of advice) {
+      if (l.advice.kind !== 'ok') continue
+      // The advice follows the settled route: a leg added a moment ago may not be in it yet.
+      if (l.leg - 1 >= waypoints.length - 1) continue
+      const planned = legOverrides[l.leg - 1]?.altFt ?? cruiseAltFt
+      if (l.advice.suggestedFt !== planned) out.push({ legIndex: l.leg - 1, altFt: l.advice.suggestedFt })
+    }
+    return out
+  }, [preflight.legAltitudes, legOverrides, waypoints.length, cruiseAltFt])
+  // Every suggested level as one ordinary edit (one undo step), like Direct To.
+  const applySuggestedLevels = () => {
+    if (suggestedLevels.length === 0) return
+    const next = [...legOverrides]
+    for (const c of suggestedLevels) next[c.legIndex] = { ...(next[c.legIndex] ?? {}), altFt: c.altFt }
+    replaceRoute(waypoints, next)
+  }
   // Projected onto the route the warnings were computed for, not the live one.
   const showWarningOnMap = (w: { focusNm?: number }) => {
     if (w.focusNm == null) return
@@ -1073,6 +1096,41 @@ export function PlanScreen() {
                       </View>
                     )
                   })()}
+                  {(() => {
+                    const legAdvice = preflight.legAltitudes?.[index] ?? null
+                    if (!legAdvice) {
+                      // Loading, or the advice has not caught up with a just-added leg — or,
+                      // once everything else is in, the airspace file failed: no advice
+                      // beats advice that ignores the airspace.
+                      const settling = preflight.loading || preflight.legAltitudes != null
+                      return (
+                        <View style={styles.saveRowActions}>
+                          <Text style={styles.inputLabel}>
+                            {settling ? 'Suggested level …' : 'Suggested level unavailable — airspace data not loaded'}
+                          </Text>
+                        </View>
+                      )
+                    }
+                    const adv = legAdvice.advice
+                    const headline =
+                      adv.kind === 'ok' ? `${formatNumber(adv.suggestedFt)} ft`
+                      : adv.kind === 'split' ? 'a level change on the way'
+                      : adv.kind === 'conflict' ? `no level fits — ${formatNumber(adv.suggestedFt)} ft needs a clearance`
+                      : 'no terrain data'
+                    return (
+                      <View>
+                        <View style={styles.saveRowActions}>
+                          <Text style={styles.inputLabel}>Suggested: {headline}</Text>
+                          {(adv.kind === 'ok' || adv.kind === 'conflict') && (
+                            <TouchableOpacity onPress={() => setOvrAlt(String(adv.suggestedFt))}>
+                              <Text style={styles.clearBtn}>Use {formatNumber(adv.suggestedFt)} ft</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <Text style={styles.adviceText}>{adv.text}</Text>
+                      </View>
+                    )
+                  })()}
                   <View style={styles.saveRowActions}>
                     <Text style={styles.inputLabel}>
                       {ovrWindMode === 'manual' ? 'Wind: manual' : wind ? 'Wind: global' : forecastWinds[index] ? 'Wind: forecast' : forecastLoading ? 'Wind: loading…' : 'Wind: no forecast'}
@@ -1120,6 +1178,36 @@ export function PlanScreen() {
             )}
           </View>
         )}
+
+        {/* ── Suggested levels ────────────────────────────────────── */}
+        {waypoints.length >= 2 && (() => {
+          const advice = preflight.legAltitudes
+          if (!advice) return null
+          // The legs the advisor cannot decide (a level change on the way, or a
+          // clearance): never auto-set, but said here, with what to do.
+          const left = advice.filter((l) => l.advice.kind !== 'ok' && l.leg - 1 < waypoints.length - 1)
+          if (suggestedLevels.length === 0 && left.length === 0) return null
+          return (
+            <View style={styles.levelsCard}>
+              {suggestedLevels.length > 0 && (
+                <TouchableOpacity
+                  style={styles.saveConfirm}
+                  onPress={applySuggestedLevels}
+                  accessibilityLabel={`Set ${suggestedLevels.length} leg${suggestedLevels.length > 1 ? 's' : ''} to their suggested levels`}
+                >
+                  <Text style={styles.saveConfirmTxt}>
+                    Apply suggested levels ({suggestedLevels.length})
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {left.map((l) => (
+                <Text key={l.leg} style={styles.adviceText}>
+                  Leg {l.leg}: {l.advice.text}
+                </Text>
+              ))}
+            </View>
+          )
+        })()}
 
         {/* ── Pre-flight check ────────────────────────────────────── */}
         {waypoints.length >= 2 && (
@@ -1941,6 +2029,14 @@ function makeStyles(theme: ScaledTheme) {
     backgroundColor: theme.surfacePanel, borderRadius: theme.radiusMd,
     borderWidth: 1, borderColor: theme.borderSubtle,
   },
+  // The suggested-levels action and the legs it cannot decide for (it follows totalsCard).
+  levelsCard: {
+    margin: theme.space3, marginTop: 0, padding: theme.space3, gap: theme.space2,
+    backgroundColor: theme.surfacePanel, borderRadius: theme.radiusMd,
+    borderWidth: 1, borderColor: theme.borderSubtle,
+  },
+  // The advisor's full sentence (MSA, floor, options), in the leg panel and the suggested-levels card.
+  adviceText: { color: theme.textSecondary, fontSize: theme.textXs, lineHeight: 15 },
   fuelCard: {
     margin: theme.space3, marginTop: 0, padding: theme.space3,
     backgroundColor: theme.surfacePanel, borderRadius: theme.radiusMd,
