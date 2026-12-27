@@ -115,5 +115,6 @@ See [Virtual Radar and vertical profile](./virtual-radar.md).
 ## Data and account
 
 The app version is at the bottom of Settings: *About* on the phone app, *App* in the web app. Quote it when reporting a problem. On the phone app, *App update* below it shows the version and date of the app update you are running ("As installed" = no update yet, the app as it came from the store); quote that too.
+On the phone app, the *Server* row in *About* shows which OpenVFR server the app connects to and switches to another, including a custom server address typed by hand: see [Server](./server.md).
 Data versions, offline data and repair: see [Offline use](./offline-and-data.md).
 Profile, passkeys, sign out and delete: see [Account and sync](./account-and-sync.md).

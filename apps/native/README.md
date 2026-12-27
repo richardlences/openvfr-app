@@ -189,7 +189,8 @@ Or press `r` in the Metro terminal.
 ## Server / API configuration
 
 Aviation data and auth are served by the open-vfr server. The app resolves the URL
-from environment variables.
+from environment variables — and, on top of those, from the server picked in
+Settings → About → Server (see "Second backend and custom servers" below).
 
 ### Environment files (both gitignored)
 
@@ -198,21 +199,28 @@ from environment variables.
 | `native/.env` | Default — set this to your own deployed production API/tile host |
 | `native/.env.local` | Local override — takes precedence over `.env` |
 
-### Second backend (staging) in release builds
+### Second backend (staging) and custom servers in release builds
 
 A build made with `EXPO_PUBLIC_STAGING_API_BASE` set can switch between the
 default backend and that one, so a release can be tested on the signed store
-binary (passkeys, for one, depend on the signing certificate). Only these two
-build-time backends are possible, never a typed URL.
+binary (passkeys, for one, depend on the signing certificate). This fork also
+offers **Custom server**: any server's URL typed in the app
+(`src/environment.ts` stores it on the device, so a store build can be
+pointed at a self-hosted server without a rebuild). It then uses that address
+as the api base and reads map/aviation data from `<address>/tiles`.
 
-- **Where to set it:** the EAS environment for the profile you ship
+- **Where to set staging:** the EAS environment for the profile you ship
   (`eas env:create` or the project's Environment variables page), not in git.
-- **Switching:** tap the logo 7 times on the login screen, or the Version row 5
-  times in Settings. Switching signs out, asks before deleting unsynced local
-  data, and takes effect at the next app start; a banner shows while on staging.
+- **Switching:** Settings → About → Server (always visible), or tap the logo
+  7 times on the login screen. Switching signs out, asks before deleting
+  unsynced local data, and takes effect at the next app start; a strip shows
+  on staging or while a switch waits for the restart.
 - **`openvfr://environment/<id>` links** are accepted only in development builds
-  and in builds made with `EXPO_PUBLIC_ENVIRONMENT_DEEPLINK=1`. Leave it off for
-  store builds: anyone can send a link, and a switch signs the app out.
+  and in builds made with `EXPO_PUBLIC_ENVIRONMENT_DEEPLINK=1`, and only for
+  `production`/`staging` — never for a custom URL, so nobody can talk a user
+  into pointing the app at their own server by sending a link. Leave the deep
+  link off for store builds: anyone can send a link, and a switch signs the
+  app out.
 
 ### Release builds: R8 obfuscation (Android)
 
@@ -293,10 +301,11 @@ Metro's cache is cleared on every local/prod switch to flush the module cache.
 ### URL resolution logic (`src/config.ts`)
 
 ```
-EXPO_PUBLIC_API_BASE env var (from .env / .env.local)
-  → EXPO_PUBLIC_API_BASE_ANDROID env var (Android-specific override)
-    → http://localhost:5200      (Android: via `adb reverse tcp:5200 tcp:5200`)
-    → http://localhost:5200      (iOS simulator / web)
+Server picked in Settings → About → Server (custom URL, stored on the device)
+  → EXPO_PUBLIC_API_BASE env var (from .env / .env.local)
+    → EXPO_PUBLIC_API_BASE_ANDROID env var (Android-specific override)
+      → http://localhost:5200      (Android: via `adb reverse tcp:5200 tcp:5200`)
+      → http://localhost:5200      (iOS simulator / web)
 ```
 
 ## Auth

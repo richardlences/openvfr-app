@@ -73,6 +73,8 @@ OpenVFR runs for hours in a cockpit, on a tablet or phone that is often on batte
 - Which component re-renders and why: a temporary `React.Profiler` wrapper plus a "which props changed" log in a dev build. Temporary instrumentation is never committed.
 - Wake and unlock the device first (`adb shell svc power stayon usb`, then turn it back off), or the screen sleeps mid-measurement.
 
+- Never build without setting `EXPO_PUBLIC_API_BASE` and `EXPO_PUBLIC_TILE_BASE` – otherwise the app defaults to `localhost:5200` and fails to connect to the server.
+
 ## Project Identity
 
 - **Stack:** React PWA + Vite (TypeScript, CSS Modules) → React Native (Expo) for the native app

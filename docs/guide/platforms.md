@@ -114,6 +114,7 @@ Legend: **Yes** = available, **Partial** = available with differences
 | Local data kept on the device | Yes | Yes | Routes, aircraft and settings are stored locally; routes and aircraft are synced (settings only on the web). |
 | Sync of routes, aircraft, places, logs | Yes | Yes | |
 | Sync of settings | Yes | No | Native keeps its settings on the device. |
+| Choose which server the app connects to | No | Yes | Native: Settings → About → Server, including a custom server address. See [Server](./server.md). The web app is served by its own server. |
 
 ## Where the platforms differ in how they work
 

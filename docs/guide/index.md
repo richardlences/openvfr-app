@@ -42,6 +42,7 @@ account (a passkey or an email code).
 - [Account and sync](./account-and-sync.md)
 - [AI assistants](./ai-assistants.md)
 - [Settings reference](./settings.md)
+- [Server](./server.md)
 - [Feature index](./features.md)
 - [Troubleshooting](./troubleshooting.md)
 - [Glossary](./glossary.md)

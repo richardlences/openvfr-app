@@ -74,7 +74,7 @@ const APP_UPDATE = runningUpdate()
 import { getSyncLog } from '../utils/syncLog'
 import { flushBeforeSignOut } from '../sync/cloudSync'
 import { ACTIVE_ENVIRONMENT, appEnvironmentLabel } from '../environment'
-import { useEnvironmentSwitch } from '../components/EnvironmentSwitch'
+import { ServerPickerModal } from '../components/EnvironmentSwitch'
 
 /** A dialog, not a box in the page: on a phone the box opened below the edge of the screen, and the switch seemed to do nothing. */
 function confirmFlightInstrument(onAccept: () => void): void {
@@ -115,9 +115,9 @@ export function SettingsScreen() {
   }, [simulatedLogCount, deleteSimulatedLogs])
   const [deleteBusy, setDeleteBusy] = useState(false)
   // Hidden diagnostics: tap the Version row 5 times to reveal the sync log
-  // and (builds with a staging server) the production/staging picker.
+  // and build/update details. (The Server picker is always visible above.)
   const versionTaps = useRef(0)
-  const envSwitch = useEnvironmentSwitch()
+  const [serverPickerOpen, setServerPickerOpen] = useState(false)
   const [showDiag, setShowDiag] = useState(false)
   const [deleteSent, setDeleteSent] = useState(false)
   // Shared app-tester account can't have passkeys; server says so. Default
@@ -793,6 +793,21 @@ export function SettingsScreen() {
         </TouchableOpacity>
         {APP_UPDATE !== null && <InfoRow label="Updates" value={APP_UPDATE.label} />}
         {showDiag && Application.nativeBuildVersion ? <InfoRow label="Build number" value={Application.nativeBuildVersion} /> : null}
+        {/* Which server the app talks to (accounts and synced data are per
+            server). Tap to switch: the build's backends, or a custom server
+            URL typed by hand (this fork's feature). */}
+        <TouchableOpacity
+          style={[styles.row, styles.pressable]}
+          onPress={() => setServerPickerOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Server"
+          testID="settings-server"
+        >
+          <Text style={styles.rowLabel}>Server</Text>
+          <Text style={styles.infoValue} numberOfLines={1} ellipsizeMode="middle">
+            {`${appEnvironmentLabel(ACTIVE_ENVIRONMENT)} \u00b7 ${API_BASE}`}  {'\u203a'}
+          </Text>
+        </TouchableOpacity>
         {/* Every source and licence: the map's (i) list, plus the full page. */}
         <TouchableOpacity style={[styles.row, styles.pressable]} onPress={() => Linking.openURL(FULL_CREDITS_LINK.url)}>
           <Text style={styles.rowLabel}>Data sources &amp; licences</Text>
@@ -823,13 +838,6 @@ export function SettingsScreen() {
           </>
         )}
         {/* Tap Version 5 times: for testers and bug reports, not for pilots. */}
-        {showDiag && (envSwitch.available ? (
-          <TouchableOpacity onPress={envSwitch.openPicker} testID="settings-server">
-            <InfoRow label="Server" value={`${appEnvironmentLabel(ACTIVE_ENVIRONMENT)} \u00b7 ${API_BASE} \u203a`} wrap />
-          </TouchableOpacity>
-        ) : (
-          <InfoRow label="Server" value={API_BASE} wrap />
-        ))}
         {showDiag && APP_UPDATE !== null && <InfoRow label="Update details" value={APP_UPDATE.detail} wrap />}
         {/* The last update check since the app started: when it ran and how it ended (an HTTP status or network error says why no update arrived). */}
         {showDiag && APP_UPDATE !== null && (
@@ -847,6 +855,10 @@ export function SettingsScreen() {
           </TouchableOpacity>
         )}
       </Section>
+
+      {/* Server picker (About → Server row): switch backend or type a custom
+          server URL. Sign-out and restart are handled inside. */}
+      <ServerPickerModal visible={serverPickerOpen} onClose={() => setServerPickerOpen(false)} />
 
       {/* ── Account ───────────────────────────────────────────── */}
       {state.status === 'authenticated' && (

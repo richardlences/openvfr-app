@@ -15,7 +15,7 @@ import {
   getActiveCountries, countryDatasetFile, countryArchiveFile, countryTerrainFile, onActiveCountriesChange, type CountryDataset, type CountryArchive,
 } from '@open-vfr/shared/countryData'
 import { DEFAULT_REGION_CODE } from '@open-vfr/shared/regions'
-import { ACTIVE_ENVIRONMENT, STAGING } from './environment'
+import { ACTIVE_ENVIRONMENT, STAGING, ACTIVE_CUSTOM_API_BASE } from './environment'
 
 const devBase =
   Platform.OS === 'android'
@@ -30,21 +30,31 @@ const devBase =
 // the active environment. Read once at startup: switching takes effect at the
 // next app start.
 const isStaging = ACTIVE_ENVIRONMENT === 'staging'
+// A server URL typed in Settings (environment.ts, this fork's feature). It
+// overrides every build-time base below: resolveAppEnvironment only picks it
+// when a valid URL is stored, so ACTIVE_CUSTOM_API_BASE is non-empty here.
+const isCustom = ACTIVE_ENVIRONMENT === 'custom'
+const CUSTOM_API_BASE = isCustom ? ACTIVE_CUSTOM_API_BASE : ''
 
 /** Base URL of the open-vfr API server (auth, weather, NOTAM). Override via EXPO_PUBLIC_API_BASE
  *  (EXPO_PUBLIC_STAGING_API_BASE when the staging environment is active). */
 export const API_BASE: string = isStaging
   ? STAGING.apiBase
-  : (process.env.EXPO_PUBLIC_API_BASE ?? '') || devBase
+  : isCustom
+    ? CUSTOM_API_BASE
+    : (process.env.EXPO_PUBLIC_API_BASE ?? '') || devBase
 
 /** Base URL for static GeoJSON tile files (served by Vite in dev, nginx in prod).
  *  Defaults to `${API_BASE}/tiles` (matches the local Docker/Vite dev
  *  server's /tiles/* route) when unset. Production always sets
  *  EXPO_PUBLIC_TILE_BASE explicitly to the bare object-storage tile
  *  bucket domain (no /tiles suffix -- files sit at the bucket root there).
- *  Override via EXPO_PUBLIC_TILE_BASE. */
+ *  Override via EXPO_PUBLIC_TILE_BASE. A custom server always serves tiles
+ *  from its own `<url>/tiles` (the standard same-origin layout,
+ *  docs/self-hosting.md), so the build-time tile host is ignored for it. */
 export const TILE_BASE: string =
   (isStaging && STAGING.tileBase) ||
+  (isCustom && `${CUSTOM_API_BASE}/tiles`) ||
   (process.env.EXPO_PUBLIC_TILE_BASE ?? '') || `${API_BASE}/tiles`
 
 /** Optional tile host access key (EXPO_PUBLIC_TILE_KEY). One key, added as `?ovk=`
@@ -80,10 +90,14 @@ export function aerodromeDetailsUrl(country: string = homeCountry()): string {
 /** Optional URL of the operator notices document (planned maintenance,
  *  outages; @open-vfr/shared/systemMessages), hosted apart from the api so it
  *  stays reachable when the api is down. Empty = no notices.
- *  EXPO_PUBLIC_STATUS_URL (EXPO_PUBLIC_STAGING_STATUS_URL on the second backend). */
+ *  EXPO_PUBLIC_STATUS_URL (EXPO_PUBLIC_STAGING_STATUS_URL on the second backend).
+ *  A custom server has no notices: the document is hosted apart from the api
+ *  and there is no way to enter its URL in the app. */
 export const STATUS_URL: string = isStaging
   ? STAGING.statusUrl
-  : (process.env.EXPO_PUBLIC_STATUS_URL ?? '').trim()
+  : isCustom
+    ? ''
+    : (process.env.EXPO_PUBLIC_STATUS_URL ?? '').trim()
 
 /** Optional public site origin hosting the privacy policy (`/privacy`) and
  *  terms (`/terms`), linked from the login screen footer. When unset the
@@ -101,11 +115,14 @@ export const SITE_BASE: string = (process.env.EXPO_PUBLIC_SITE_BASE ?? '').repla
  * Local dev should read live traffic from an already-running poller
  * instead of starting its own, unless you've configured a separate OpenSky
  * account for the local docker-compose `api` service.
- * Override via EXPO_PUBLIC_TRAFFIC_BASE.
+ * Override via EXPO_PUBLIC_TRAFFIC_BASE. A custom server always serves
+ * traffic from its own api (the build-time traffic host is ignored for it).
  */
 export const TRAFFIC_BASE: string = isStaging
   ? STAGING.trafficBase || API_BASE
-  : (process.env.EXPO_PUBLIC_TRAFFIC_BASE ?? '') || API_BASE
+  : isCustom
+    ? API_BASE
+    : (process.env.EXPO_PUBLIC_TRAFFIC_BASE ?? '') || API_BASE
 
 /**
  * GeoJSON tile URLs — same files served by the web project.

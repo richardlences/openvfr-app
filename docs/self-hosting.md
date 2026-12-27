@@ -23,6 +23,14 @@ See the root [README.md](../README.md) and [`apps/native/README.md`](../apps/nat
 for web/native dev details, and `docker-compose.yml` for the full service
 list (PostGIS, Hono API, PostgREST).
 
+The native app does not need a rebuild to use your server: Settings → About
+→ Server → *Custom server* takes any address (the api origin; map and
+aviation data are then read from `<address>/tiles`). The choice is stored on
+the device and applied at the next app start — see
+[`apps/native/src/environment.ts`](../apps/native/src/environment.ts). A
+build made with your `EXPO_PUBLIC_API_BASE` still starts on your server by
+default; the in-app setting is for pointing a store build at it too.
+
 ## 2. Generate the map/aviation data
 
 The app expects the following files in `apps/web/public/tiles/` (web) —
@@ -620,7 +628,9 @@ api, PostgREST and cron (and re-set their passwords: renaming clears an MD5 pass
   read without waiting. Configure the host and any CDN so
   that:
   - `manifest.json` is never cached (`Cache-Control: no-cache` or a CDN
-    bypass); it decides which version every other URL names.
+    bypass); it decides which version every other URL names. The bundled
+    `docker/nginx.conf` does this with an exact-match `location` that sends
+    `no-store`.
   - Versioned requests may be cached at the edge and in browsers, e.g.
     `Cache-Control: public, max-age=31536000, immutable` on the objects.
     The cache key must include the query string.

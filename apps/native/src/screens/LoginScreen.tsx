@@ -24,8 +24,8 @@ import { WEB_APP, SYNCED_DATA } from '@open-vfr/shared/appAvailability'
 import { shouldAutoSubmitOtp } from '@open-vfr/shared/otpAutoSubmit'
 import { useAuthContext } from '../context/AuthContext'
 import { SITE_BASE } from '../config'
-import { ACTIVE_ENVIRONMENT, appEnvironmentLabel } from '../environment'
-import { useEnvironmentSwitch, useNextEnvironment, promptRestart } from '../components/EnvironmentSwitch'
+import { ACTIVE_ENVIRONMENT, activeServerLabel, nextServerLabel } from '../environment'
+import { useEnvironmentSwitch, useRestartPending, promptRestart, ServerPickerModal } from '../components/EnvironmentSwitch'
 import { theme, useScaledTheme, useThemedStyles, type ScaledTheme } from '../styles/theme'
 
 // The code step survives the OS killing the app while the pilot is in the mail
@@ -133,17 +133,17 @@ export function LoginScreen() {
     void clearPendingOtp()
   }
 
-  // Hidden server picker (production / staging, environment.ts): tap the logo
-  // 7 times. While a saved switch waits for the app restart, sign-in is
-  // blocked: it would still go to the old server.
-  const { available: envSwitchAvailable, openPicker, requestSwitch } = useEnvironmentSwitch()
-  const nextEnv = useNextEnvironment()
-  const restartPending = nextEnv !== ACTIVE_ENVIRONMENT
+  // Hidden server picker (environment.ts): tap the logo 7 times. The visible
+  // one is Settings → About → Server; this is the signed-out shortcut.
+  // While a saved switch waits for the app restart, sign-in is blocked: it
+  // would still go to the old server.
+  const { requestSwitch } = useEnvironmentSwitch()
+  const restartPending = useRestartPending()
+  const [serverPickerOpen, setServerPickerOpen] = useState(false)
   const logoTaps = React.useRef(0)
   const onLogoTap = () => {
-    if (!envSwitchAvailable) return
     logoTaps.current += 1
-    if (logoTaps.current >= 7) { logoTaps.current = 0; openPicker() }
+    if (logoTaps.current >= 7) { logoTaps.current = 0; setServerPickerOpen(true) }
   }
 
   // try/finally: a rejected auth call must never leave the screen on its
@@ -208,13 +208,13 @@ export function LoginScreen() {
         {restartPending && (
           <>
             <Text style={styles.label} testID="login-restart-pending">
-              Switching to {appEnvironmentLabel(nextEnv)}: close OpenVFR completely and open it again, then sign in.
+              Switching to {nextServerLabel()}: close OpenVFR completely and open it again, then sign in.
             </Text>
-            <TouchableOpacity style={styles.btn} onPress={() => promptRestart(nextEnv)}>
+            <TouchableOpacity style={styles.btn} onPress={() => promptRestart(nextServerLabel())}>
               <Text style={styles.btnText}>How to restart</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.backBtn} onPress={() => requestSwitch(ACTIVE_ENVIRONMENT)}>
-              <Text style={styles.backBtnText}>Stay on {appEnvironmentLabel(ACTIVE_ENVIRONMENT)}</Text>
+              <Text style={styles.backBtnText}>Stay on {activeServerLabel()}</Text>
             </TouchableOpacity>
           </>
         )}
@@ -386,6 +386,9 @@ export function LoginScreen() {
       )}
       </ScrollView>
       </View>
+
+      {/* Hidden server picker (logo x7 above); Settings → About → Server is the visible one. */}
+      <ServerPickerModal visible={serverPickerOpen} onClose={() => setServerPickerOpen(false)} />
     </View>
   )
 }
