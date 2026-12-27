@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { legAltitudes, isSemicircularLevel, lowestLevelAtOrAbove } from './legAltitudes'
+import { legAltitudes, routeLegAltitudes, isSemicircularLevel, lowestLevelAtOrAbove } from './legAltitudes'
 import type { AirspaceCrossSection } from './virtualRadarCalc'
 
 // East-bound leg of ~30 NM.
@@ -89,5 +89,38 @@ describe('legAltitudes', () => {
   it('flags a level that is not a VFR cruising level high above the ground', () => {
     const [l] = legAltitudes({ waypoints: wps, spans: [{ ...span, altFt: 4500 }], bands: [], legMsaFt: [1300], msaApplies: [true], terrain: flat })
     expect(l!.planned.join()).toMatch(/not a VFR cruising level for magnetic track/)
+  })
+})
+
+describe('routeLegAltitudes', () => {
+  it('assembles the apps\' pieces into the same advice the raw engine gives', () => {
+    const msaPts = [{ distNm: 0, msaFt: 1300 }, { distNm: 15, msaFt: 1300 }, { distNm: 30, msaFt: 1300 }]
+    const legs = routeLegAltitudes({
+      waypoints: wps, spans: [span], bands: [band({})],
+      legMsaFt: [1300], msaPts, totalNm: 30, terrain: flat,
+    })
+    expect(legs[0]!.advice).toMatchObject({ kind: 'ok', suggestedFt: 1500 })
+    expect(legs[0]!.planned.join()).toMatch(/inside TEST TMA .*needs a clearance/)
+  })
+  it('derives msaApplies itself: a leg wholly near an endpoint is told the MSA is not applied', () => {
+    // Whole route within the 5 NM endpoint suppression distance of both ends.
+    const legs = routeLegAltitudes({
+      waypoints: wps, spans: [{ legIndex: 0, fromNm: 0, toNm: 4, altFt: 1500 }],
+      bands: [band({ entryNm: 0, exitNm: 4 })], legMsaFt: [2300],
+      msaPts: [{ distNm: 0, msaFt: 2300 }, { distNm: 4, msaFt: 2300 }], totalNm: 4, terrain: flat,
+    })
+    expect(legs[0]!.msaApplies).toBe(false)
+    expect(legs[0]!.advice.text).toMatch(/MSA not applied this close to departure or destination/)
+    expect(legs[0]!.planned.join()).not.toMatch(/below the MSA/)
+  })
+  it('takes the planned level from the spans and names what sets the MSA from the tips', () => {
+    const legs = routeLegAltitudes({
+      waypoints: wps, spans: [{ ...span, altFt: 2400 }], bands: [],
+      legMsaFt: [2500], msaPts: [{ distNm: 15, msaFt: 2500 }], totalNm: 30, terrain: flat,
+      tips: [{ distNm: 12, tipFt: 1480, kind: 'tower', name: 'Radio mast', lateralNm: 0.8, estimated: false }],
+      margins: { terrainClearanceFt: 800, obstacleClearanceFt: 1000, abeamNm: 5 },
+    })
+    expect(legs[0]!.plannedFt).toBe(2400)
+    expect(legs[0]!.msaCause).toMatch(/Radio mast \(tower\), top 1,480 ft/)
   })
 })

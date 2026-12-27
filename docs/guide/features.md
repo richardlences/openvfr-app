@@ -26,6 +26,7 @@ see [Web app and native app](./platforms.md).
 - Leg properties: level, speed, wind, notes, MSA.
 - Takeoff time, forecast or manual wind, alternate.
 - Automatic cruise level and pre-flight checks.
+- Suggested level per leg (MSA, airspace floors, VFR cruising levels), apply one or all. [Planning a route](./planning-a-route.md#suggested-levels)
 - Saved routes, GPX. [Saved routes and places](./routes-and-places.md)
 - Places and folders. [Saved routes and places](./routes-and-places.md)
 - Aircraft profiles and POH import. [Aircraft and fuel](./aircraft-and-fuel.md)

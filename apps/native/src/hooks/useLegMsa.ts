@@ -16,7 +16,8 @@ import {
 } from '@open-vfr/shared/virtualRadarCalc'
 import { legSpans, legMsaList, type LegSpan } from '@open-vfr/shared/legLevelDrag'
 import { resolveMsaMargins, type MsaMargins } from '@open-vfr/shared/msaMargins'
-import { obstacleTipsForMsa } from '@open-vfr/shared/obstacleHeights'
+import { obstacleTipsForMsa, msaTipsFromProfile } from '@open-vfr/shared/obstacleHeights'
+import type { MsaTip } from '@open-vfr/shared/legAltitudes'
 import { fetchTerrainProfileShared } from '@open-vfr/shared/terrainCache'
 import { API_BASE } from '../config'
 import { getOfflineDem } from '../utils/terrainDem'
@@ -33,6 +34,10 @@ export type LegMsa = {
   msaPts: MsaPoint[]
   terrain: TerrainPoint[]
   terrainFailed: boolean
+  /** Highest grid terrain per terrain sample's stretch of the corridor (same indexing as `terrain`). */
+  corridorFt: readonly (number | null)[]
+  /** Obstacle and landmark tops as the altitude advisor names them (kind, name, distance off track). */
+  tips: MsaTip[]
   /** The route (settled) these values belong to. */
   waypoints: RouteWaypoint[]
   /** Terrain for `waypoints` has arrived (or failed) and the values are final. */
@@ -43,7 +48,7 @@ export type LegMsa = {
   obstacleGaps: string[]
 }
 const NO_WAYPOINTS: RouteWaypoint[] = []
-const NONE: LegMsa = { legMsa: [], spans: [], totalNm: 0, msaPts: [], terrain: [], terrainFailed: false, waypoints: NO_WAYPOINTS, ready: false, obstaclesFailed: false, obstacleGaps: [] }
+const NONE: LegMsa = { legMsa: [], spans: [], totalNm: 0, msaPts: [], terrain: [], terrainFailed: false, corridorFt: [], tips: [], waypoints: NO_WAYPOINTS, ready: false, obstaclesFailed: false, obstacleGaps: [] }
 
 export function useLegMsa(liveWaypoints: RouteWaypoint[], margins: Partial<MsaMargins>): LegMsa {
   // The plan screen stays mounted behind the map: wait for the route to be still
@@ -112,6 +117,8 @@ export function useLegMsa(liveWaypoints: RouteWaypoint[], margins: Partial<MsaMa
       legMsa: legMsaList(spans, msaPts, getMsaLookup(msaPts), floors), spans, totalNm: profile.totalNm,
       // The samples with their gaps settled by the grid (resolveTerrainGaps), as the MSA saw them.
       msaPts, terrain: t.fromGridOnly ? terrain : t.pts, terrainFailed: failed, waypoints, ready: doneKey === routeKey, obstaclesFailed, obstacleGaps,
+      corridorFt: t.corridorFt,
+      tips: msaTipsFromProfile(profile.obstacles, profile.landmarks, obstacles),
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, terrain, failed, grids, margins, routeKey, doneKey, obstaclesFailed, obstacleGaps])

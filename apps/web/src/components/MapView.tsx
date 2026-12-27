@@ -5471,6 +5471,8 @@ export default function MapView({ auth }: { auth: AuthState }) {
         next[idx] = ovr
         return next
       }),
+    // Every suggested level as one change: one undo step, one edit-session entry.
+    onSetLegOverrides: (next: LegOverride[]) => setLegOverrides(next),
     onSetWaypointNote: (wpIdx: number, note: string) =>
       setRouteWaypoints((prev) => {
         const next = [...prev]
