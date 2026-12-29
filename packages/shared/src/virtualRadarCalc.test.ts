@@ -67,6 +67,48 @@ describe('distanceAlongRouteNm on a route that runs over its own track', () => {
   })
 })
 
+describe('obstacle/landmark corridor markers (grid-indexed projection)', () => {
+  // East-west route at lat 55.5, ~0.4° lng ≈ 13.7 NM per leg segment at this latitude.
+  const route = [
+    { name: 'A', lat: 55.5, lng: 13.3 },
+    { name: 'B', lat: 55.5, lng: 13.7 },
+    { name: 'C', lat: 55.9, lng: 13.7 },
+  ] as never
+  const pt = (lng: number, lat: number, properties: Record<string, unknown>) => ({
+    type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [lng, lat] }, properties,
+  })
+  const obstacles = { type: 'FeatureCollection', features: [
+    pt(13.5, 55.5, { kind: 'mast', name: 'ONLEG1', elevation_ft: 1000, height_m: 100 }),          // on leg 1, halfway
+    pt(13.7, 55.7, { kind: 'mast', name: 'ONLEG2', elevation_ft: 1000, height_m: 100 }),          // on leg 2, halfway
+    pt(13.5, 55.62, { kind: 'mast', name: 'NEAR1', elevation_ft: 1000, height_m: 100 }),          // ~7 NM north of leg 1: outside a 5 NM corridor at default widths, inside at 10
+    pt(20.0, 58.0, { kind: 'mast', name: 'FARAWAY', elevation_ft: 1000, height_m: 100 }),         // elsewhere in the dataset
+  ] } as never
+  const landmarks = { type: 'FeatureCollection', features: [
+    pt(13.45, 55.51, { kind: 'peak', name: 'LMK1', height_m: 50 }),
+  ] } as never
+  const empty = { type: 'FeatureCollection', features: [] } as never
+
+  it('finds markers on each leg of a bent route and projects their along-route distance', () => {
+    const prof = buildVirtualRadarProfile(route, [], empty, obstacles, landmarks, Infinity, 3500, { obstacleNm: 5, landmarkNm: 5 })
+    expect(prof.obstacles.map(o => o.name).sort()).toEqual(['ONLEG1', 'ONLEG2'])
+    const leg1Nm = routeLengthNm([{ lat: 55.5, lng: 13.3 }, { lat: 55.5, lng: 13.7 }])
+    const leg2Nm = routeLengthNm([{ lat: 55.5, lng: 13.7 }, { lat: 55.9, lng: 13.7 }])
+    const on1 = prof.obstacles.find(o => o.name === 'ONLEG1')!
+    const on2 = prof.obstacles.find(o => o.name === 'ONLEG2')!
+    expect(on1.distNm).toBeCloseTo(leg1Nm / 2, 0)
+    expect(on1.lateralNm).toBeCloseTo(0, 0)
+    expect(on2.distNm).toBeCloseTo(leg1Nm + leg2Nm / 2, 0)
+    expect(prof.landmarks.map(l => l.name)).toEqual(['LMK1'])
+  })
+
+  it('widens with the corridor width and stays correct on a second call with the same dataset object', () => {
+    const wide = buildVirtualRadarProfile(route, [], empty, obstacles, undefined, Infinity, 3500, { obstacleNm: 10 })
+    expect(wide.obstacles.map(o => o.name)).toContain('NEAR1')
+    const narrowAgain = buildVirtualRadarProfile(route, [], empty, obstacles, undefined, Infinity, 3500, { obstacleNm: 5 })
+    expect(narrowAgain.obstacles.map(o => o.name)).not.toContain('NEAR1')
+  })
+})
+
 describe('terrainProfileFromLookup on a partly covered route (offline, a country without terrain)', () => {
   it('marks the uncovered samples noData and terrainGapNm adds up their distance', async () => {
     const { terrainProfileFromLookup, terrainGapNm } = await import('./virtualRadarCalc')

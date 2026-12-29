@@ -24,6 +24,7 @@
  */
 
 import { useOverdue } from '../hooks/useOverdue'
+import { useSettled, ROUTE_SETTLE_MS } from '../hooks/useSettled'
 import { useStoredTerrainTick } from '../hooks/useStoredTerrainTick'
 import React, { useEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore } from 'react'
 import {
@@ -1312,13 +1313,22 @@ function FlownReadout({ store, flown, bands, terrainPts, getMsa, styles, xOf, sc
 }
 
 export const VerticalProfile = React.memo(function VerticalProfile({
-  waypoints, legOverrides, units = DEFAULT_UNITS, airspaceCeilingFt, msaMargins, title, headerStart, headerEnd, onClose, closeLabel, aircraftProfile, airborneEnds,
+  waypoints: liveWaypoints, legOverrides, units = DEFAULT_UNITS, airspaceCeilingFt, msaMargins, title, headerStart, headerEnd, onClose, closeLabel, aircraftProfile, airborneEnds,
   currentDistNm, currentAltFt, currentSpeedKts, currentVSpeedFpm, trajectoryMode, trajectoryNm = 5,
   crossTrackNm, weatherStations, trafficStore,
   height = DEFAULT_CHART_H, onHeightChange, onHoverDistNm, onLegLevelChange, levelEditLeg, onLegTap, followAircraft, corridorBand = true,
   flown, jumpToTs, plannedRoute,
 }: Props) {
   const styles = useThemedStyles(makeStyles)
+  // The heavy derived work below (whole-route profile build, terrain fetch,
+  // MSA) runs on the route as settled — unchanged for ROUTE_SETTLE_MS — not on
+  // every committed edit: dropping/adding a waypoint used to rebuild the
+  // profile synchronously inside the drop's own render (and abort/re-fire
+  // the terrain fetch on each rapid edit), which is what made the drop hitch.
+  // The map's route line already reflects the edit instantly; the chart
+  // catches up one settle later, like useLegMsa/usePreflightCheck already do.
+  // First mount is not delayed (useSettled starts at the live value).
+  const waypoints = useSettled(liveWaypoints, ROUTE_SETTLE_MS)
   // Narrow phones: the three toggles become icons so none is clipped.
   const logMode = flown != null
   // Flight log: the inspected recorded point (starts mid-flight, untouched) in a store, so moving

@@ -634,6 +634,11 @@ const DRAG_LIFT_PX = 72
  *  route point, nothing for a leg handle. Without it the lift above moved a
  *  point by DRAG_LIFT_PX on every still long-press. */
 const DRAG_SLOP_PX = 12
+/** Minimum finger travel between live snap queries while dragging. The
+ *  preview itself follows every move event instantly (see moveDrag); only
+ *  the async snap refinement is throttled to this, since its answer is also
+ *  recomputed authoritatively on release. */
+const SNAP_QUERY_MIN_PX = 8
 const pastSlop = (d: { start?: [number, number]; moved?: boolean }, point: [number, number]): boolean => {
   if (d.moved) return true
   if (!d.start) { d.start = point; return false }
@@ -3269,8 +3274,17 @@ export const AviationMap = React.memo(function AviationMap({
   // release never arrived (see abandonStaleDrag below).
   const dragActivityRef = useRef(0)
   const abandonStaleDragRef = useRef<() => void>(() => {})
+  // Last measured finger->lifted-point offset (degrees), from the most recent
+  // async unproject. Lets a drag move preview the lifted position instantly
+  // from the event's own lngLat instead of waiting one bridge round-trip per
+  // move; `zoom` rescales it if the map zoom changed since it was measured.
+  const liftDeltaRef = useRef<{ dLat: number; dLng: number; zoom: number } | null>(null)
+  // Screen point of the last queued live snap query, per drag kind (throttle).
+  const snapQueryPointRef = useRef<[number, number] | null>(null)
+  const legSnapQueryPointRef = useRef<[number, number] | null>(null)
   const startDrag = useCallback((wpIndex: number, lat: number, lng: number) => {
     abandonStaleDragRef.current()
+    snapQueryPointRef.current = null
     dragActivityRef.current = Date.now()
     onRouteDragStartRef.current?.()
     dragRef.current = { wpIndex, lat, lng }
@@ -3355,6 +3369,24 @@ export const AviationMap = React.memo(function AviationMap({
     const d = dragRef.current
     if (!d || !pastSlop(d, point)) return
     dragActivityRef.current = Date.now()
+    // Instant preview: the drag event carries the finger's lngLat, so the
+    // preview can follow it now (plus the last measured lift offset, rescaled
+    // for the current zoom) instead of waiting for the async
+    // unproject+snap round-trip below. The async answer then refines the
+    // position to the snapped feature when it lands.
+    const lift = liftDeltaRef.current
+    const liftScale = lift ? Math.pow(2, lift.zoom - camStateRef.current.zoom) : 0
+    setDragPreview({
+      wpIndex: d.wpIndex,
+      lat: lat + (lift ? lift.dLat * liftScale : 0),
+      lng: lng + (lift ? lift.dLng * liftScale : 0),
+      snapHint: dragPreviewRef.current?.snapHint,
+    })
+    // Throttled snap refinement: only re-query once the finger has travelled
+    // a little since the last queued query (release always re-queries).
+    const lastQ = snapQueryPointRef.current
+    if (lastQ && Math.hypot(point[0] - lastQ[0], point[1] - lastQ[1]) < SNAP_QUERY_MIN_PX) return
+    snapQueryPointRef.current = point
     queueMove({ lat, lng, point }, () => dragRef.current === d, (m) => {
       const seq = ++dragSeqRef.current
       // Live snap: the preview (route line, drop ring, hint) follows the
@@ -3362,6 +3394,7 @@ export const AviationMap = React.memo(function AviationMap({
       // lifting the finger.
       return Promise.all([liftedLngLat(m.point, m.lat, m.lng), snapCandidatesAt(m.point, d.wpIndex)]).then(([lifted, candidates]) => {
         if (seq !== dragSeqRef.current || dragRef.current !== d) return
+        liftDeltaRef.current = { dLat: lifted.lat - m.lat, dLng: lifted.lng - m.lng, zoom: camStateRef.current.zoom }
         const snap = resolveLiveSnap(candidates, lifted)
         const nb = neighbourAtDrop(dragWaypointsRef.current, d.wpIndex, snap)
         if (nb >= 0) snap.snapHint = `Remove ${dragWaypointsRef.current[d.wpIndex]?.name ?? `WP${d.wpIndex + 1}`}`
@@ -3372,13 +3405,18 @@ export const AviationMap = React.memo(function AviationMap({
   // Drag handles are native views that keep wherever the finger dropped them.
   // When a drop changes nothing (cancelled picker, dropped back on its own
   // leg end), their coordinate prop is unchanged so nothing moves them back;
-  // remounting them after every release puts them on their true position.
+  // remounting the released handle after a release puts it on its true
+  // position. Only that handle remounts — remounting every handle re-created
+  // and re-rasterised all ViewAnnotations for a hitch after each drag.
   // Deferred a tick so a view is not unmounted inside its own drag-end callback.
-  const [handleNonce, setHandleNonce] = useState(0)
+  const [remountedHandles, setRemountedHandles] = useState<Readonly<Record<string, number>>>({})
   const resetDragHandles = useCallback(() => {
     const released = heldHandleRef.current
     setTimeout(() => {
-      setHandleNonce((n) => n + 1)
+      if (released) {
+        const key = `${released.kind}-${released.index}`
+        setRemountedHandles((m) => ({ ...m, [key]: (m[key] ?? 0) + 1 }))
+      }
       // A handle grabbed again within the delay stays held.
       if (heldHandleRef.current === released) holdHandle(null)
     }, 60)
@@ -3505,6 +3543,7 @@ export const AviationMap = React.memo(function AviationMap({
   }, [])
   const startLegDrag = useCallback((legIndex: number) => {
     abandonStaleDragRef.current()
+    legSnapQueryPointRef.current = null
     dragActivityRef.current = Date.now()
     onRouteDragStartRef.current?.()
     legDragRef.current = { legIndex }
@@ -3546,10 +3585,24 @@ export const AviationMap = React.memo(function AviationMap({
     const d = legDragRef.current
     if (!d || !pastSlop(d, point)) return
     dragActivityRef.current = Date.now()
+    // Instant preview from the event's own lngLat + last measured lift offset,
+    // exactly as in moveDrag; the throttled async snap below refines it.
+    const lift = liftDeltaRef.current
+    const liftScale = lift ? Math.pow(2, lift.zoom - camStateRef.current.zoom) : 0
+    setLegDragPreview({
+      legIndex: d.legIndex,
+      lat: lat + (lift ? lift.dLat * liftScale : 0),
+      lng: lng + (lift ? lift.dLng * liftScale : 0),
+      snapHint: legDragPreviewRef.current?.snapHint,
+    })
+    const lastQ = legSnapQueryPointRef.current
+    if (lastQ && Math.hypot(point[0] - lastQ[0], point[1] - lastQ[1]) < SNAP_QUERY_MIN_PX) return
+    legSnapQueryPointRef.current = point
     queueLegMove({ lat, lng, point }, () => legDragRef.current === d, (m) => {
       const seq = ++legDragSeqRef.current
       return Promise.all([liftedLngLat(m.point, m.lat, m.lng), snapCandidatesAt(m.point)]).then(([lifted, candidates]) => {
         if (seq !== legDragSeqRef.current || legDragRef.current !== d) return
+        liftDeltaRef.current = { dLat: lifted.lat - m.lat, dLng: lifted.lng - m.lng, zoom: camStateRef.current.zoom }
         setLegDragPreview({ legIndex: d.legIndex, ...resolveLiveSnap(candidates, lifted) })
       })
     })
@@ -4847,7 +4900,7 @@ export const AviationMap = React.memo(function AviationMap({
             everywhere except exactly on a waypoint's small drag handle. */}
         {onWaypointMove && waypoints.map((wp, i) => pointEditable(i) && (
           <WaypointDragAnnotation
-            key={`${i}-${handleNonce}`}
+            key={`wp-${i}-${remountedHandles[`wp-${i}`] ?? 0}`}
             wpIndex={i}
             // The native view follows the finger by itself while dragged.
             lat={wp.lat}
@@ -4869,7 +4922,7 @@ export const AviationMap = React.memo(function AviationMap({
           const to = legMidpointWps[i + 1]
           return (
             <LegMidpointAnnotation
-              key={`${i}-${handleNonce}`}
+              key={`leg-${i}-${remountedHandles[`leg-${i}`] ?? 0}`}
               legIndex={i}
               lat={(from.lat + to.lat) / 2}
               lng={(from.lng + to.lng) / 2}

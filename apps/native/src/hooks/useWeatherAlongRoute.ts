@@ -11,9 +11,10 @@ import { useAppActive } from './useAppActive'
 import { mergeRefreshed, ROUTE_WX_REFRESH_MS } from '@open-vfr/shared/routeWxRefresh'
 import { useEffect, useRef, useState } from 'react'
 import type { RouteWaypoint } from '@open-vfr/shared/types'
-import { distanceToRouteNm } from '@open-vfr/shared/notamRouteFilter'
-import { distanceAlongRouteNm, routeLengthNm } from '@open-vfr/shared/virtualRadarCalc'
+import { nearestRoutePoint } from '@open-vfr/shared/notamRouteFilter'
+import { routeLengthNm } from '@open-vfr/shared/virtualRadarCalc'
 import { distanceNm } from '@open-vfr/shared/routeCalc'
+import { useSettled, ROUTE_SETTLE_MS } from './useSettled'
 import { fetchWxNearest, decodeMetar, type MetarDecoded, type WxStationCandidate } from '@open-vfr/shared/fetchWx'
 import { API_BASE } from '../config'
 import { createSafetyTileDerived, useTileDerived } from '../utils/tileDerived'
@@ -84,7 +85,12 @@ const NO_AERODROMES: AerodromeRecord[] = []
 // HANDOFF_oom_investigation.md next-steps #1). The per-station wx fetches
 // below are already naturally gated behind `waypoints.length > 0`, which is
 // rarely true at cold start, but the top-level aerodromes fetch was not.
-export function useWeatherAlongRoute(waypoints: RouteWaypoint[], enabled = true): RouteWeatherStation[] {
+export function useWeatherAlongRoute(liveWaypoints: RouteWaypoint[], enabled = true): RouteWeatherStation[] {
+  // Settle the route like the other route-derived work: every waypoint edit
+  // used to re-scan all aerodromes (and re-ask for their weather) synchronously
+  // in the edit's own commit. Chart weather markers lagging one settle behind
+  // an edit is invisible next to that hitch.
+  const waypoints = useSettled(liveWaypoints, ROUTE_SETTLE_MS)
   const aerodromes = useTileDerived(loadAerodromes, enabled) ?? NO_AERODROMES
   const [stations, setStations] = useState<RouteWeatherStation[]>([])
 
@@ -113,12 +119,25 @@ export function useWeatherAlongRoute(waypoints: RouteWaypoint[], enabled = true)
     // below to pick which candidates survive the MAX_STATIONS cap; it is
     // NOT carried into the returned station shape. Mirrors web's identical
     // fix in apps/web/src/hooks/useWeatherAlongRoute.ts.
+    // One projection pass per aerodrome (nearestRoutePoint returns lateral
+    // and along together) instead of two separate route scans, and only for
+    // aerodromes inside the route's corridor bbox — the rest of the safety
+    // set's aerodromes cannot be within BUFFER_NM of any leg.
+    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
+    for (const w of waypoints) {
+      if (w.lat < minLat) minLat = w.lat
+      if (w.lat > maxLat) maxLat = w.lat
+      if (w.lng < minLng) minLng = w.lng
+      if (w.lng > maxLng) maxLng = w.lng
+    }
+    const latMargin = BUFFER_NM / 60
+    const lngMargin = BUFFER_NM / (60 * Math.max(0.2, Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180)))
     const candidates = aerodromes
-      .map((a) => ({
-        ...a,
-        distNm:  distanceToRouteNm({ lat: a.lat, lng: a.lng }, waypoints),
-        alongNm: distanceAlongRouteNm(waypoints, { lat: a.lat, lng: a.lng }),
-      }))
+      .filter((a) => a.lat >= minLat - latMargin && a.lat <= maxLat + latMargin && a.lng >= minLng - lngMargin && a.lng <= maxLng + lngMargin)
+      .map((a) => {
+        const pos = nearestRoutePoint({ lat: a.lat, lng: a.lng }, waypoints)
+        return { ...a, distNm: pos.lateralNm, alongNm: pos.alongNm }
+      })
       .filter((a) => a.distNm <= BUFFER_NM)
 
     // Cap used to be a flat global sort-by-lateral-distance + slice, which

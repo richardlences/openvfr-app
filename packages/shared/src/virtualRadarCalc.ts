@@ -363,8 +363,136 @@ function bboxesOverlap(a: Bbox, b: Bbox): boolean {
   return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
-function pointInBbox(lng: number, lat: number, box: Bbox): boolean {
-  return lng >= box[0] && lng <= box[2] && lat >= box[1] && lat <= box[3]
+// ---------------------------------------------------------------------------
+// Spatial index for point datasets (obstacles, landmarks) + cached airspace
+// bboxes, built once per FeatureCollection (WeakMap keyed by identity: the
+// geoJsonCache hands out the same parsed object until the file version
+// changes, so an edit-triggered rebuild reuses the index built by the
+// previous one instead of rescanning the whole country per call).
+//
+// Why: the old obstacle/landmark loop ran Turf's nearestPointOnLine against
+// every point inside the route's bounding box. For a diagonal route that box
+// covers most of the dataset (measured: ~50k Turf projections per profile
+// build on a synthetic 60k-point set, ~0.6 s on desktop, seconds on a tablet
+// big core). The grid below only ever visits points in cells the route
+// corridor actually passes through, and the projection itself is plain
+// segment math (projectPointToRoute) — the corridor-edge inclusion differs
+// from Turf's geodesic result by well under 1% at these scales.
+// ---------------------------------------------------------------------------
+
+type PointIndex = {
+  cellDeg: number
+  grid: Map<string, number[]>
+  /** Point features in dataset order (only Point geometries are indexed). */
+  features: GeoJSON.Feature[]
+  lngs: Float64Array
+  lats: Float64Array
+}
+const pointIndexCache = new WeakMap<object, PointIndex>()
+
+function pointIndexFor(fc: GeoJSON.FeatureCollection): PointIndex {
+  const hit = pointIndexCache.get(fc)
+  if (hit) return hit
+  const features: GeoJSON.Feature[] = []
+  const lngs: number[] = []
+  const lats: number[] = []
+  let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity
+  for (const f of fc.features) {
+    if (f.geometry?.type !== 'Point') continue
+    const [lng, lat] = (f.geometry as GeoJSON.Point).coordinates as [number, number]
+    features.push(f)
+    lngs.push(lng); lats.push(lat)
+    if (lng < minLng) minLng = lng
+    if (lng > maxLng) maxLng = lng
+    if (lat < minLat) minLat = lat
+    if (lat > maxLat) maxLat = lat
+  }
+  // ~120 points per cell on average, clamped to sane cell sizes.
+  const area = Math.max(1e-6, (maxLng - minLng) * (maxLat - minLat))
+  const cellDeg = features.length > 0
+    ? Math.min(0.5, Math.max(0.02, Math.sqrt((area * 120) / features.length)))
+    : 0.25
+  const grid = new Map<string, number[]>()
+  for (let i = 0; i < features.length; i++) {
+    const key = `${Math.floor(lngs[i]! / cellDeg)},${Math.floor(lats[i]! / cellDeg)}`
+    const cell = grid.get(key)
+    if (cell) cell.push(i); else grid.set(key, [i])
+  }
+  const index: PointIndex = { cellDeg, grid, features, lngs: Float64Array.from(lngs), lats: Float64Array.from(lats) }
+  pointIndexCache.set(fc, index)
+  return index
+}
+
+/** Indices (into the index's point list, ascending = dataset order) of points
+ *  in cells overlapped by any route leg's corridor box. A superset of the
+ *  points within `corridorNm` of the route; the exact lateral test follows. */
+function corridorPointCandidates(index: PointIndex, coords: [number, number][], corridorNm: number): number[] {
+  const n = index.features.length
+  if (n === 0) return []
+  const all = () => Array.from({ length: n }, (_, i) => i)
+  if (!Number.isFinite(corridorNm) || corridorNm > 500) return all()
+  const seen = new Set<number>()
+  const cell = index.cellDeg
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i]!, b = coords[i + 1]!
+    const box = expandBbox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], corridorNm)
+    const ix0 = Math.floor(box[0] / cell), ix1 = Math.floor(box[2] / cell)
+    const iy0 = Math.floor(box[1] / cell), iy1 = Math.floor(box[3] / cell)
+    if ((ix1 - ix0 + 1) * (iy1 - iy0 + 1) > 20000) return all()
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const cellPts = index.grid.get(`${ix},${iy}`)
+        if (cellPts) for (const pi of cellPts) seen.add(pi)
+      }
+    }
+  }
+  return [...seen].sort((x, y) => x - y)
+}
+
+/** Project a point onto the route polyline in a per-segment equirectangular
+ *  plane (NM units): along-route distance, lateral distance and the segment
+ *  index. Replaces a Turf nearestPointOnLine call per candidate point. */
+function projectPointToRoute(
+  coords: [number, number][],
+  legStartNm: number[],
+  legNm: number[],
+  lng: number,
+  lat: number,
+): { alongNm: number; lateralNm: number; segment: number } {
+  let bestAlong = 0, bestLateral = Infinity, bestSeg = 0
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i]!, b = coords[i + 1]!
+    const cosLat = Math.max(0.05, Math.cos((((a[1] + b[1]) / 2) * Math.PI) / 180))
+    const bx = (b[0] - a[0]) * cosLat * 60
+    const by = (b[1] - a[1]) * 60
+    const px = (lng - a[0]) * cosLat * 60
+    const py = (lat - a[1]) * 60
+    const len2 = bx * bx + by * by
+    const t = len2 > 0 ? Math.min(1, Math.max(0, (px * bx + py * by) / len2)) : 0
+    const lateral = Math.hypot(px - t * bx, py - t * by)
+    if (lateral < bestLateral) {
+      bestLateral = lateral
+      bestAlong = legStartNm[i]! + t * legNm[i]!
+      bestSeg = i
+    }
+  }
+  return { alongNm: bestAlong, lateralNm: bestLateral, segment: bestSeg }
+}
+
+// Airspace bboxes, computed once per dataset instead of flattening every
+// polygon's coordinates on every profile build.
+const airspaceBboxCache = new WeakMap<object, (Bbox | null)[]>()
+function airspaceBboxesFor(fc: GeoJSON.FeatureCollection): (Bbox | null)[] {
+  const hit = airspaceBboxCache.get(fc)
+  if (hit) return hit
+  const boxes = fc.features.map((f) => {
+    const g = f.geometry as Geometry
+    if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') return null
+    const coords = polygonCoords(g)
+    return coords.length ? bboxOfCoords([coords]) : null
+  })
+  airspaceBboxCache.set(fc, boxes)
+  return boxes
 }
 
 // ---------------------------------------------------------------------------
@@ -456,19 +584,20 @@ export function buildVirtualRadarProfile(
   const totalKm = length(routeLine, { units: 'kilometers' })
   const totalNm = totalKm * 0.539957
 
-  // Cheap reject-boxes for the per-feature loops below (see bboxesOverlap
-  // comment above) — a tight one for exact polygon-intersect tests
-  // (airspace/water), and a corridor-widened one for the point-in-corridor
-  // tests (obstacles/landmarks).
-  const routeBbox         = bboxOfCoords([coords])
-  const routeBboxCorridor = expandBbox(routeBbox, Math.max(obstacleCorridorNm, landmarkCorridorNm))
+  // Tight reject-box for the airspace loop below (see bboxesOverlap comment
+  // above). Obstacles/landmarks use the corridor grid index instead — the
+  // route bbox of a diagonal route covers most of the country and is a
+  // useless filter for points.
+  const routeBbox = bboxOfCoords([coords])
 
   // ── 2. Cumulative distance to each waypoint ────────────────────────────────
   const legDistancesNm: number[] = []
+  const legStartNm: number[] = []
   let cumNm = 0
   for (let i = 0; i < waypoints.length - 1; i++) {
     const segLine = lineString([[waypoints[i]!.lng, waypoints[i]!.lat], [waypoints[i + 1]!.lng, waypoints[i + 1]!.lat]])
     const legNm = length(segLine, { units: 'kilometers' }) * 0.539957
+    legStartNm.push(cumNm)
     legDistancesNm.push(legNm)
     cumNm += legNm
   }
@@ -522,10 +651,13 @@ export function buildVirtualRadarProfile(
   // ~1 NM outside on the map).
   const airspaceBands: AirspaceCrossSection[] = []
 
-  for (const feature of airspaceGeoJson.features) {
+  const airspaceBboxes = airspaceBboxesFor(airspaceGeoJson)
+  for (let fi = 0; fi < airspaceGeoJson.features.length; fi++) {
+    const feature = airspaceGeoJson.features[fi]!
     const geom = feature.geometry as Geometry
     if (geom.type !== 'Polygon' && geom.type !== 'MultiPolygon') continue
-    if (!bboxesOverlap(routeBbox, bboxOfCoords([polygonCoords(geom)]))) continue   // cheap nationwide-dataset reject
+    const fbox = airspaceBboxes[fi]
+    if (!fbox || !bboxesOverlap(routeBbox, fbox)) continue   // cheap nationwide-dataset reject (bbox cached per dataset)
     if (!booleanIntersects(routeLine, feature as Feature)) continue
 
     const p = feature.properties as AirspaceProps
@@ -630,28 +762,28 @@ export function buildVirtualRadarProfile(
   airspaceBands.sort((a, b) => a.lower_ft - b.lower_ft)
 
   // ── 5. Obstacle markers within lateral corridor ────────────────────────────
+  // Grid-index candidates along the corridor + plain-math projection (see the
+  // spatial-index comment above pointIndexFor): the dataset is nationwide and
+  // this runs on every route edit, so it must not scan or Turf-project every
+  // point in the route's bounding box.
   const obstacleMarkers: ObstacleMarker[] = []
-  const obstacleCorridorKm = obstacleCorridorNm / 0.539957  // NM → km
-  const landmarkCorridorKm = landmarkCorridorNm / 0.539957
-
-  for (const feature of obstacleGeoJson.features) {
-    if (feature.geometry?.type !== 'Point') continue
-    const [ptLng, ptLat] = (feature.geometry as GeoJSON.Point).coordinates as [number, number]
-    if (!pointInBbox(ptLng, ptLat, routeBboxCorridor)) continue   // cheap nationwide-dataset reject
+  const obstacleIndex = pointIndexFor(obstacleGeoJson)
+  for (const pi of corridorPointCandidates(obstacleIndex, coords, obstacleCorridorNm)) {
+    const feature = obstacleIndex.features[pi]!
+    const ptLng = obstacleIndex.lngs[pi]!, ptLat = obstacleIndex.lats[pi]!
     const p = feature.properties as ObstacleProps
-    const snapped = nearestPointOnLine(routeLine, feature as Feature<GeoJSON.Point>, { units: 'kilometers' })
-    const lateralKm = snapped.properties.dist ?? Infinity
-    if (lateralKm > obstacleCorridorKm) continue
+    const snapped = projectPointToRoute(coords, legStartNm, legDistancesNm, ptLng, ptLat)
+    if (snapped.lateralNm > obstacleCorridorNm) continue
 
-    const distNm = (snapped.properties.location ?? 0) * 0.539957
+    const distNm = snapped.alongNm
     if (distNm < 0 || distNm > totalNm) continue
 
     obstacleMarkers.push({
       // not 0.1 NM: zoomed in that is 12 px, and neighbours fell on the same spot
       distNm:      Math.round(distNm * 100) / 100,
       id:          pointId(p.kind, ptLng, ptLat),
-      side:        sideOfRoute(coords, snapped.properties.segmentIndex, ptLng, ptLat),
-      lateralNm:   Math.round(lateralKm * 0.539957 * 10) / 10,
+      side:        sideOfRoute(coords, snapped.segment, ptLng, ptLat),
+      lateralNm:   Math.round(snapped.lateralNm * 10) / 10,
       elevationFt: Number(p.elevation_ft ?? 0),
       heightM:     Number(p.height_m     ?? 0),
       heightEstM:  Number(p.height_est_m ?? 0) || 0,
@@ -665,28 +797,29 @@ export function buildVirtualRadarProfile(
   // elevation/height fields — the renderer floors them at sampled terrain.
   const landmarkMarkers: LandmarkMarker[] = []
 
-  for (const feature of landmarkGeoJson?.features ?? []) {
-    if (feature.geometry?.type !== 'Point') continue
-    const [ptLng, ptLat] = (feature.geometry as GeoJSON.Point).coordinates as [number, number]
-    if (!pointInBbox(ptLng, ptLat, routeBboxCorridor)) continue   // cheap nationwide-dataset reject
-    const p = feature.properties as LandmarkProps
-    const snapped = nearestPointOnLine(routeLine, feature as Feature<GeoJSON.Point>, { units: 'kilometers' })
-    const lateralKm = snapped.properties.dist ?? Infinity
-    if (lateralKm > landmarkCorridorKm) continue
+  if (landmarkGeoJson) {
+    const landmarkIndex = pointIndexFor(landmarkGeoJson)
+    for (const pi of corridorPointCandidates(landmarkIndex, coords, landmarkCorridorNm)) {
+      const feature = landmarkIndex.features[pi]!
+      const ptLng = landmarkIndex.lngs[pi]!, ptLat = landmarkIndex.lats[pi]!
+      const p = feature.properties as LandmarkProps
+      const snapped = projectPointToRoute(coords, legStartNm, legDistancesNm, ptLng, ptLat)
+      if (snapped.lateralNm > landmarkCorridorNm) continue
 
-    const distNm = (snapped.properties.location ?? 0) * 0.539957
-    if (distNm < 0 || distNm > totalNm) continue
+      const distNm = snapped.alongNm
+      if (distNm < 0 || distNm > totalNm) continue
 
-    landmarkMarkers.push({
-      distNm: Math.round(distNm * 100) / 100,
-      id: pointId(p?.kind, ptLng, ptLat),
-      side: sideOfRoute(coords, snapped.properties.segmentIndex, ptLng, ptLat),
-      lateralNm: Math.round(lateralKm * 0.539957 * 10) / 10,
-      heightM: Number(p?.height_m ?? 0) || 0,
-      heightEstM: Number(p?.height_est_m ?? 0) || 0,
-      kind:   String(p?.kind ?? ''),
-      name:   String(p?.name ?? ''),
-    })
+      landmarkMarkers.push({
+        distNm: Math.round(distNm * 100) / 100,
+        id: pointId(p?.kind, ptLng, ptLat),
+        side: sideOfRoute(coords, snapped.segment, ptLng, ptLat),
+        lateralNm: Math.round(snapped.lateralNm * 10) / 10,
+        heightM: Number(p?.height_m ?? 0) || 0,
+        heightEstM: Number(p?.height_est_m ?? 0) || 0,
+        kind:   String(p?.kind ?? ''),
+        name:   String(p?.name ?? ''),
+      })
+    }
   }
 
   return {
