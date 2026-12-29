@@ -297,32 +297,92 @@ async function versionedCopy(uri: string, fileName: string): Promise<string> {
   return dest.uri
 }
 
+/**
+ * True when the file at this URI parses as a GeoJSON FeatureCollection.
+ *
+ * A file handed to MapLibre Native as a source `data` URI is read by the map
+ * itself: one that is truncated (a download cut short by a dropped connection
+ * or a restart) or otherwise broken makes the whole source silently empty —
+ * no error is logged anywhere, the aerodromes/navaids/... layers just draw
+ * nothing and a tap finds nothing. The parsed loaders protect themselves
+ * (loadLocalOnce: parse, `isFc`, discard, fall back to the network); the map
+ * path had no check of its own, so a broken stored copy kept serving an empty
+ * source for as long as its recorded version claimed to be current.
+ *
+ * Runs inside the `_onDisk`-memoized computation, so once per file version
+ * and country per session, and the parsed value is thrown away right here:
+ * the ACTIVE set can include a country whose parsed object nothing else
+ * holds (the heavy point datasets are parsed for the safety set only, see
+ * useMapData).
+ */
+async function isGeoJsonFile(uri: string): Promise<boolean> {
+  try {
+    return isFc(JSON.parse(await new File(uri).text()))
+  } catch {
+    return false
+  }
+}
+
 /** A file URI holding one country's dataset (see OnDisk). */
 function countryFileOnDisk(cc: string, key: TileKey): Promise<OnDisk> {
   const fileName = countryDatasetFile(cc, key)
   const local = currentLocalUri(fileName)
   const sha = getCachedTileManifest()?.files?.[fileName]?.sha256?.slice(0, 12)
-  const name = local ? `local:${local}` : sha ? `${sha}-${fileName}` : `old:${fileName}`
-  let p = _onDisk.get(name)
+  // The memo key names the inputs (which stored copy, which published version): which of them the file ends up
+  // being is what the promise resolves — a stored copy that fails validation falls back to the network inside it,
+  // and the next start (the stored copy is discarded) asks with different inputs and finds the network copy cached.
+  const cacheKey = `${local ?? ''}|${sha ?? ''}`
+  let p = _onDisk.get(cacheKey)
   if (p) return p
   p = (async (): Promise<OnDisk> => {
-    if (local) return { uri: await versionedCopy(local, fileName), failed: false }
+    // The stored copy only when it really is a GeoJSON file. A broken one is
+    // discarded (the auto-save fetches it again) and the network download
+    // below serves the map instead — never hand MapLibre a file it cannot
+    // read, the failure is invisible on the map side.
+    if (local && await isGeoJsonFile(local)) return { uri: await versionedCopy(local, fileName), failed: false }
+    if (local) {
+      console.warn(`[geoJsonCache] stored ${fileName} is not a FeatureCollection, downloading it for the map`)
+      discardStored(fileName, 'not a FeatureCollection (map source)')
+    }
     if (!sha) {
-      // not published (an optional file): an old stored copy at most
-      const old = localUriIfCached(fileName)
-      return { uri: old ? await versionedCopy(old, fileName) : null, failed: false }
+      // not published (an optional file): an old stored copy at most — only when it is readable
+      const old = local ? null : localUriIfCached(fileName)
+      if (!old) return { uri: null, failed: false }
+      if (!await isGeoJsonFile(old)) {
+        console.warn(`[geoJsonCache] stored ${fileName} is not a FeatureCollection (no current version published)`)
+        discardStored(fileName, 'not a FeatureCollection (map source)')
+        return { uri: null, failed: false }
+      }
+      return { uri: await versionedCopy(old, fileName), failed: false }
     }
     const dir = mapCacheDir()
-    const dest = new File(dir, name)
-    if (dest.exists && (dest.size ?? 0) > 0) return { uri: dest.uri, failed: false }
-    const part = partFile(dir, name)
+    // The network copy of this version: its name is the published sha, never the identity of a stored copy that
+    // failed validation above (that would name the download after a file it is not, and miss the cache for good
+    // once the broken stored copy is discarded).
+    const dest = new File(dir, `${sha}-${fileName}`)
+    if (dest.exists && (dest.size ?? 0) > 0 && await isGeoJsonFile(dest.uri)) return { uri: dest.uri, failed: false }
+    // A leftover of this version that fails the check is deleted: keeping it would serve an empty source forever.
+    if (dest.exists && (dest.size ?? 0) > 0) {
+      console.warn(`[geoJsonCache] cached map file ${fileName} is not a FeatureCollection, downloading it again`)
+      try { dest.delete() } catch { /* in use: overwritten below */ }
+    }
+    const part = partFile(dir, `${sha}-${fileName}`)
     try {
-      await downloadMapFile(tileFileUrl(fileName), part)
+      // URL and expected size from the manifest in the same instant: a manifest refresh during the transfer must not
+      // compare the arriving bytes against a newer version's length (the offline download path, downloadAssets,
+      // checks sizes for the same reason: a connection can close early and the download still "finishes").
+      const url = tileFileUrl(fileName)
+      const expectedBytes = getCachedTileManifest()?.files?.[fileName]?.bytes
+      await downloadMapFile(url, part)
       if (!part.exists || (part.size ?? 0) === 0) throw new Error('empty download')
+      if (expectedBytes != null && part.size !== expectedBytes) {
+        throw new Error(`downloaded ${part.size ?? 0} of ${expectedBytes} bytes`)
+      }
+      if (!await isGeoJsonFile(part.uri)) throw new Error('not a FeatureCollection')
       settle(part, dest)
       // older versions go -- not the one the manifest names NOW (it may have moved on during this download)
       const now = getCachedTileManifest()?.files?.[fileName]?.sha256?.slice(0, 12)
-      dropOtherVersions(dir, fileName, [name, ...(now ? [`${now}-${fileName}`] : [])])
+      dropOtherVersions(dir, fileName, [`${sha}-${fileName}`, ...(now ? [`${now}-${fileName}`] : [])])
       return { uri: dest.uri, failed: false }
     } catch (err) {
       if (part.exists) part.delete()
@@ -332,8 +392,8 @@ function countryFileOnDisk(cc: string, key: TileKey): Promise<OnDisk> {
     }
   })()
   // a failure is not kept (the retry loads again); a success until the version or the stored copy changes
-  p.then((v) => { if (v.failed && _onDisk.get(name) === p) _onDisk.delete(name) }, () => { if (_onDisk.get(name) === p) _onDisk.delete(name) })
-  _onDisk.set(name, p)
+  p.then((v) => { if (v.failed && _onDisk.get(cacheKey) === p) _onDisk.delete(cacheKey) }, () => { if (_onDisk.get(cacheKey) === p) _onDisk.delete(cacheKey) })
+  _onDisk.set(cacheKey, p)
   return p
 }
 
