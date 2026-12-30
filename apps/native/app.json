@@ -89,7 +89,6 @@
         }
       ],
       "./plugins/withMapLibreHttpGuard",
-      "./plugins/withMapLibreHttpGuardIos",
       "./plugins/withAndroidLargeHeap",
       "./plugins/withAndroidDisableLintVital",
       "./plugins/withAndroidGradleHeap",
