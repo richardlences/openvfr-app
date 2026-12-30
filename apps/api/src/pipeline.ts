@@ -30,7 +30,7 @@ export const PIPELINE_JOBS = {
   // Sweden: Svenska Segelflygförbundet (OpenAir). Denmark: soaringweb.org's AY GSEC blocks (unofficial, volunteer-maintained).
   gliding_sectors: { label: 'Gliding sectors', when: 'ready', countries: ['se', 'dk', 'de'] },
   // Daily Use Plan into <cc>-activation.json (planned activity of restricted / danger / TRA / TSA areas); keep in sync with the pipeline's dup_activation.py FETCHERS.
-  dup_activation: { label: 'Daily use plan', when: 'ready', countries: ['se', 'sk'] },
+  dup_activation: { label: 'Daily use plan', when: 'ready', countries: ['se', 'sk', 'cz', 'hu'] },
   obstacles:    { label: 'Obstacles',                 when: 'ready' },
   landmarks:    { label: 'Landmarks',                 when: 'ready' },
   water:        { label: 'Water',                     when: 'ready' },

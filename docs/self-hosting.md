@@ -208,6 +208,49 @@ Manual PDF charts for the web app, include `aim.lps.sk,gis.lps.sk` in
 Geofabrik `europe/slovakia-latest.osm.pbf` extract for
 landuse/landmarks/water.
 
+### Czechia (`cz` / LKAA FIR) quick-start pipeline
+
+For Czechia, `scripts/build-czechia-data.py` builds the aviation GeoJSON
+datasets, official Area 1 obstacles (ENR 5.4 PDF via `pdftotext`), AD 2 and
+VFR Manual charts index, live AUP/UUP activation (`cz-activation.json`),
+`search-index.json` and `manifest.json` directly from public OpenFlightMaps
+(`lkaa`), ANS CR eAIP / VFR Manual (`aim.rlp.cz`) and ANS CR AUP
+(`aup.ans.cz`) sources (optionally merging OpenAIP obstacles when
+`OPENAIP_API_KEY` is set):
+
+```sh
+python3 scripts/build-czechia-data.py --out-dir apps/web/public/tiles
+```
+
+To allow the API chart pass-through to stream official Czech AD 2 and VFR
+Manual PDF charts for the web app, include `aim.rlp.cz` in
+`CHART_DOCUMENT_HOSTS`. For the Czechia basemap extract (bbox
+`12.1,48.5,18.9,51.1`), use `pmtiles extract` on a Protomaps build and the
+Geofabrik `europe/czech-republic-latest.osm.pbf` extract for
+landuse/landmarks/water.
+
+### Hungary (`hu` / LHCC FIR) quick-start pipeline
+
+For Hungary, `scripts/build-hungary-data.py` builds the aviation GeoJSON
+datasets, official LHCC Area 1 obstacles (electronic `.xlsx` dataset),
+AD 2 and VFR Manual charts index, live AUP/UUP activation
+(`hu-activation.json`), `search-index.json` and `manifest.json` directly
+from public OpenFlightMaps (`lhcc`) and HungaroControl AIS
+(`ais-en.hungarocontrol.hu`) sources (optionally merging OpenAIP obstacles
+when `OPENAIP_API_KEY` is set):
+
+```sh
+python3 scripts/build-hungary-data.py --out-dir apps/web/public/tiles
+```
+
+To allow the API chart pass-through to stream official Hungarian AD 2 and
+VFR Manual PDF charts for the web app, include
+`ais-en.hungarocontrol.hu,storage.hungarocontrol.hu` in
+`CHART_DOCUMENT_HOSTS`. For the Hungary basemap extract (bbox
+`16.1,45.7,22.9,48.6`), use `pmtiles extract` on a Protomaps build and the
+Geofabrik `europe/hungary-latest.osm.pbf` extract for
+landuse/landmarks/water.
+
 ## 3. Auth / API configuration
 
 The `api` service (Hono) needs these environment variables — copy the

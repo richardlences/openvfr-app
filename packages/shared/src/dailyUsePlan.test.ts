@@ -200,5 +200,32 @@ describe('dailyUsePlan', () => {
     expect(skText).not.toContain('LFV')
     // Swedish plan alone says nothing about Slovak areas
     expect(dailyUsePlanLines('LZR24 MALACKY', parseDailyUsePlans(seFile), NOW)).toBeNull()
+
+    // Czech and Hungarian areaDesignator + plan isolation
+    expect(areaDesignator('LKTSA42 SOKOLOV')).toBe('LKTSA42')
+    expect(areaDesignator('LH-D52 KŐSZEG')).toBe('LHD52')
+    expect(areaDesignator('LHTRA11A / PAPA ALPHA')).toBe('LHTRA11A')
+    const czFile = {
+      schema: 'openvfr.activation/1',
+      country: 'cz',
+      source: { name: 'ANS CR AUP/UUP', attribution: 'ANS CR AUP/UUP' },
+      plans: [{
+        date: '2026-12-10', version: 1, created: '2026-12-09T11:30:00Z',
+        areas: { LKTRA36: [{ ...row('LKTRA36', '09:45', '11:45', { activity: 'OAT LKPD' }), start: '2026-12-10T09:45:00Z', end: '2026-12-10T11:45:00Z' }] },
+      }],
+    }
+    const huFile = {
+      schema: 'openvfr.activation/1',
+      country: 'hu',
+      source: { name: 'HungaroControl AUP/UUP', attribution: 'HungaroControl AUP/UUP' },
+      plans: [{
+        date: '2026-12-10', version: 1, created: '2026-12-10T06:00:00Z',
+        areas: { LHD52: [{ ...row('LHD52', '08:00', '16:00', { info: '2300 feet' }), start: '2026-12-10T08:00:00Z', end: '2026-12-10T16:00:00Z' }] },
+      }],
+    }
+    const all = [...both, ...parseDailyUsePlans(czFile), ...parseDailyUsePlans(huFile)]
+    expect([...plannedActiveDesignators(all, NOW)].sort()).toEqual(['ESR16', 'LHD52', 'LKTRA36', 'LZTRA3'])
+    expect(dailyUsePlanLines('LKTRA36', all, NOW)).toContain('Source: ANS CR AUP/UUP.')
+    expect(dailyUsePlanLines('LHD52 / KŐSZEG', all, NOW)).toContain('Source: HungaroControl AUP/UUP.')
   })
 })

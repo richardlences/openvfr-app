@@ -52,7 +52,7 @@ export interface NotamAirspaceMatch {
   matchedNotamIds: Set<string>
 }
 
-const NAME_DESIGNATOR = /^([A-Z]{2}(?:[RDP]|T[RS]A)\s?\d{1,4}[A-Z]?)(?![A-Z0-9])/
+const NAME_DESIGNATOR = /^([A-Z]{2}-?(?:[RDP]|T[RS]A)\s?\d{1,4}[A-Z]?)(?![A-Z0-9])/
 
 /** Charted restricted / prohibited / danger / TRA / TSA polygons, keyed by their name's designator. */
 export function buildAirspaceIndex(fc: FeatureCollection): AirspaceIndexEntry[] {
@@ -66,7 +66,7 @@ export function buildAirspaceIndex(fc: FeatureCollection): AirspaceIndexEntry[] 
     const name = String(p['name'] ?? '')
     const m = NAME_DESIGNATOR.exec(name)
     if (!m) continue
-    out.push({ name, designator: m[1]!.replace(/\s+/g, ''), geometry: g })
+    out.push({ name, designator: m[1]!.replace(/[\s-]+/g, ''), geometry: g })
   }
   return out
 }

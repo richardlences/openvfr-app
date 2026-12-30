@@ -14,14 +14,14 @@ information dialog shows the same list.
 | On the map | Source |
 | --- | --- |
 | Airspace, aerodromes, navaids, waypoints, runways | OpenFlightMaps; OpenAIP fills gaps in airspace and aerodromes; small strips no aviation source has come from OpenStreetMap and are marked unverified |
-| Obstacles (towers, chimneys, wind turbines) | OpenAIP; in Sweden also LFV and Vindbrukskollen; in Denmark also Energistyrelsen's wind turbine register; in Germany also the Bundesnetzagentur's Marktstammdatenregister (dl-de/by-2-0) and the DFS obstacle data set (CC BY 4.0); in Austria also the wind turbine register of Land Niederösterreich (CC BY 4.0), the obstacle registers of Land Steiermark and Land Vorarlberg (CC BY 4.0) and Austro Control's obstacle data set (CC BY 4.0); in Slovakia also LPS SR's eAIP Area 1 obstacle list (ENR 5.4) |
+| Obstacles (towers, chimneys, wind turbines) | OpenAIP; in Sweden also LFV and Vindbrukskollen; in Denmark also Energistyrelsen's wind turbine register; in Germany also the Bundesnetzagentur's Marktstammdatenregister (dl-de/by-2-0) and the DFS obstacle data set (CC BY 4.0); in Austria also the wind turbine register of Land Niederösterreich (CC BY 4.0), the obstacle registers of Land Steiermark and Land Vorarlberg (CC BY 4.0) and Austro Control's obstacle data set (CC BY 4.0); in Slovakia also LPS SR's eAIP Area 1 obstacle list (ENR 5.4); in Czechia also ANS CR's eAIP Area 1 obstacle list (ENR 5.4); in Hungary also HungaroControl's LHCC Area 1 electronic obstacle dataset |
 | Base map, landmarks, water | OpenStreetMap, rendered from Protomaps tiles |
 | Hillshade, contour lines, offline terrain | Copernicus DEM GLO-30 |
 | Highest terrain near the route (MSA) | Copernicus DEM GLO-30, raised to the surveyed summit heights in OpenStreetMap |
 | Terrain along the route (profile, MSA) | EU-DEM via OpenTopoData |
 | METAR and TAF | NOAA Aviation Weather Center |
 | NOTAMs | FAA NOTAM Management Service |
-| Planned activity in Swedish restricted and danger areas | Daily Use Plan, LFV |
+| Planned activity in restricted, danger, TRA and TSA areas | Daily Use Plan / AUP/UUP: LFV (Sweden), LPS SR (Slovakia), ANS CR (Czechia), HungaroControl (Hungary) |
 | Model wind and winds aloft | Open-Meteo |
 | Live traffic | OpenSky Network (ADS-B), Open Glider Network (gliders) |
 | Aircraft registration and type of traffic | OpenSky Network aircraft database, Open Glider Network device database |

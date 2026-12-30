@@ -41,8 +41,9 @@ onTileManifestChanged(() => { invalidateCountryData(); invalidateDailyUsePlans()
 onActiveCountriesChange(() => invalidateDailyUsePlans())
 
 // Daily Use Plan of each active country: reads static `<cc>-activation.json` from the tile host first, falling back to the
-// live `/api/activation/<cc>` endpoint (e.g. Slovakia LPS SR AUP/UUP) when the static file is not published (404). Only a 404
-// on both means no plan; transient network / server errors reject so loadDailyUsePlans keeps the last good plans.
+// live `/api/activation/<cc>` endpoint (e.g. Slovakia LPS SR, Czechia ANS CR, Hungary HungaroControl AUP/UUP) when the
+// static file is not published (404). Only a 404 on both means no plan; transient network / server errors reject so
+// loadDailyUsePlans keeps the last good plans.
 configureDailyUsePlans(async () => {
   const files = await Promise.all(getActiveCountries().map(async (cc) => {
     const url = await countryFileUrlReady(`${cc}-activation.json`)

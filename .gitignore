@@ -39,6 +39,10 @@ Thumbs.db
 # pnpm
 .pnpm-store/
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # navigation / chart data intermediates not covered above
 *.gpkg
 *.geopackage

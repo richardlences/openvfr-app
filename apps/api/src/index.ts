@@ -58,7 +58,10 @@ import { pohUsageLine } from './pohUsage'
 import { PohGuards, pohGuardConfigFromEnv, countPdfPages } from './pohGuards'
 import { BodyTooLarge, BodyTimedOut, readLimitedFormData, looksLikePdf } from './upload'
 import { createWeatherCache, type WxUpstreamResult } from './weatherCache'
-import { getWeatherAdvisories, getWeatherRadar, getSlovakiaActivation } from './weatherOverlays'
+import {
+  getWeatherAdvisories, getWeatherRadar,
+  getSlovakiaActivation, getCzechiaActivation, getHungaryActivation,
+} from './weatherOverlays'
 import { chartDocumentRoutes } from './chartDocuments'
 import { createBriefingService, parseRouteInput, parseDepartureTime, BriefingInputError, currentBriefingUser, type WeatherFor } from './briefingService'
 import { setOpenMeteoFetch } from '@open-vfr/shared/openMeteo'
@@ -835,10 +838,17 @@ app.get('/api/weather/radar', async (c) => {
 
 // Live airspace activation (AUP/UUP) in openvfr.activation/1 format.
 // Public like static <cc>-activation.json files; 10-min shared cache.
+const LIVE_ACTIVATION_FETCHERS: Readonly<Record<string, () => Promise<Record<string, unknown> | null>>> = {
+  sk: getSlovakiaActivation,
+  cz: getCzechiaActivation,
+  hu: getHungaryActivation,
+}
+
 app.get('/api/activation/:country', async (c) => {
   const cc = c.req.param('country').trim().toLowerCase()
-  if (cc !== 'sk') return c.json({ error: 'No live activation source for this country' }, 404)
-  const data = await getSlovakiaActivation()
+  const fetcher = LIVE_ACTIVATION_FETCHERS[cc]
+  if (!fetcher) return c.json({ error: 'No live activation source for this country' }, 404)
+  const data = await fetcher()
   if (!data) return c.json({ error: 'Airspace activation unavailable' }, 502)
   c.header('Cache-Control', 'public, max-age=300')
   return c.json(data)

@@ -51,5 +51,5 @@ account (a passkey or an email code).
 
 ## Status
 
-OpenVFR is in beta. Data coverage is Sweden and Denmark, with Germany, Austria, and Slovakia in beta
+OpenVFR is in beta. Data coverage is Sweden and Denmark, with Germany, Austria, Slovakia, Czechia, and Hungary in beta
 (fewer circuits and routes checked so far), and expands to the rest of the Nordics and other European countries. Features and screens still change.

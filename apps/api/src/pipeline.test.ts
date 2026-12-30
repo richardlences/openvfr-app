@@ -10,8 +10,8 @@ test('AIP SUP refresh applies to every country the pipeline has a SUP source for
   assert.equal(jobAppliesTo('sup_airspace', 'no'), false)
 })
 
-test('Daily Use Plan / AUP activation applies to Sweden and Slovakia', () => {
-  for (const cc of ['se', 'sk']) assert.equal(jobAppliesTo('dup_activation', cc), true, cc)
+test('Daily Use Plan / AUP activation applies to Sweden, Slovakia, Czechia and Hungary', () => {
+  for (const cc of ['se', 'sk', 'cz', 'hu']) assert.equal(jobAppliesTo('dup_activation', cc), true, cc)
   assert.equal(jobAppliesTo('dup_activation', 'no'), false)
 })
 
