@@ -108,3 +108,21 @@ describe('quarries', () => {
     expect(ids.slice(g + 1, g + 3)).toEqual(['quarry-fill@dk', 'quarry-outline@dk'])
   })
 })
+
+describe('dense landuse stopgap and single-anchor place labels', () => {
+  const stack = basemapStack('sk', { landuse: false, pylons: true })
+  it('gates heavy landuse fill layers at z9 while keeping builtup-fill visible below z9', () => {
+    for (const base of ['landuse_park', 'landuse_urban_green', 'landuse_hospital', 'landuse_school']) {
+      expect(stack.find((l) => l.id === `${base}@sk`)?.minzoom).toBe(9)
+    }
+    expect(stack.find((l) => l.id === 'builtup-fill@sk')?.minzoom).toBeUndefined()
+  })
+  it('uses a single anchor on places_locality and places_village so overlapping country tiles deduplicate', () => {
+    for (const id of ['places_locality@sk', 'places_village@sk']) {
+      const layout = stack.find((l) => l.id === id)!.layout!
+      expect(layout['text-variable-anchor']).toBeUndefined()
+      expect(layout['text-radial-offset']).toBeUndefined()
+      expect(typeof layout['text-anchor']).toBe('string')
+    }
+  })
+})

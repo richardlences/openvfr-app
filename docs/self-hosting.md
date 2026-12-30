@@ -155,7 +155,16 @@ The general shape of a data-prep pipeline for each dataset type:
    it, so a half-written file is never served).
 4. **Landuse tiling**: raw landuse GeoJSON is large (hundreds of MB) — tile
    it into PMTiles with [tippecanoe](https://github.com/felt/tippecanoe)
-   (source-layer name: `landuse`).
+   (source-layer name: `landuse`). Start at `minzoom=9` (or simplify heavily
+   below z9). For neighboring `<cc>-basemap.pmtiles` archives, simplify or drop
+   dense `landuse` polygons at z7–z8 and clip along country borders rather than
+   using raw overlapping `pmtiles extract --bbox=...` extracts: unclipped
+   whole-tile extracts duplicate geometry and labels 2–4× along borders and
+   flood mobile workers with tens of thousands of vertex commands per z7–z8
+   tile. For `<cc>-summits.pmtiles`, thin peaks per zoom level during tiling
+   and filter out impossible elevation typos (e.g. `> 9000 m` from missing
+   decimal points in OSM). Refresh `manifest.json` (step 6) after replacing
+   any archive.
 5. **Terrain**: download Copernicus GLO-30 DEM tiles for your region, mosaic,
    then either encode as Terrarium-RGB raster-dem PMTiles (terrain)
    or extract vector isolines with `gdal_contour` and tile with tippecanoe

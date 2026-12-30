@@ -22,17 +22,22 @@ export function summitText(units: Pick<Units, 'distance'>): unknown[] {
 /**
  * Keep only higher peaks when zoomed out (sort = -elevation_m). Some regional archives pack 1,000+ peaks into a single
  * z8 tile; shaping and collision-checking all of them dropped Android map rendering from 93 FPS to 3.7 FPS.
- * Missing `sort` falls back to -9999 so untagged features stay visible.
+ * Also drops impossible elevations above 9,000 m (e.g. OSM decimal-point typos like 9,118 m / 29,915 ft).
+ * Missing `sort` stays visible so untagged features aren't lost.
  */
 const SUMMIT_SORT = ['to-number', ['get', 'sort'], 0]
 export const SUMMIT_ZOOM_FILTER: unknown[] = [
-  'any',
-  ['!', ['has', 'sort']],
-  ['>=', ['zoom'], 12],
-  ['all', ['>=', ['zoom'], 11], ['<=', SUMMIT_SORT, -600]],
-  ['all', ['>=', ['zoom'], 10], ['<=', SUMMIT_SORT, -900]],
-  ['all', ['>=', ['zoom'], 9], ['<=', SUMMIT_SORT, -1200]],
-  ['<=', SUMMIT_SORT, -1500],
+  'all',
+  ['any', ['!', ['has', 'sort']], ['>=', SUMMIT_SORT, -9000]],
+  [
+    'any',
+    ['!', ['has', 'sort']],
+    ['>=', ['zoom'], 12],
+    ['all', ['>=', ['zoom'], 11], ['<=', SUMMIT_SORT, -600]],
+    ['all', ['>=', ['zoom'], 10], ['<=', SUMMIT_SORT, -900]],
+    ['all', ['>=', ['zoom'], 9], ['<=', SUMMIT_SORT, -1200]],
+    ['<=', SUMMIT_SORT, -1500],
+  ],
 ]
 
 export function summitLayers(units: Pick<Units, 'distance'>, visible: boolean): MapLayer[] {

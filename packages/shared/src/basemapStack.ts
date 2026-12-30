@@ -76,6 +76,10 @@ const ENGLISH_NAME_LAYERS = new Set(['places_country', 'places_region', 'water_l
 const NO_NAME_LAYERS = new Set(['roads_shields', 'roads_oneway', 'address_label'])
 
 const VILLAGE_KINDS = ['village', 'hamlet']
+// Stopgap while regional *-basemap.pmtiles z7-z8 tiles carry unsimplified landuse polygons (73k-94k vertex cmds/tile):
+// skip earcut triangulation of these layers below z9. Town fills (`builtup-fill`) remain visible from z7.
+const DENSE_LANDUSE_MINZOOM = 9
+const DENSE_LANDUSE_LAYERS = new Set(['landuse_park', 'landuse_urban_green', 'landuse_hospital', 'landuse_school'])
 const MAIN_RAIL: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'rail'],
   ['!', ['in', ['get', 'kind_detail'], ['literal', ['funicular', 'light_rail', 'monorail', 'narrow_gauge', 'subway', 'tram']]]]]
 
@@ -111,6 +115,9 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
         const paint = l.paint ?? {}
         layer = { ...layer, paint: { ...paint, 'fill-color': ['case', ['==', ['get', 'kind'], 'golf_course'], GOLF_GREEN, paint['fill-color']] } } as AnyLayer
       }
+      if (DENSE_LANDUSE_LAYERS.has(l.id)) {
+        layer = { ...layer, minzoom: Math.max(layer.minzoom ?? 0, DENSE_LANDUSE_MINZOOM) } as AnyLayer
+      }
       if (l.id === 'landcover') {
         const paint = l.paint ?? {}
         const color = paint['fill-color'] as unknown[]
@@ -129,8 +136,15 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
         layer = { ...layer, layout: { ...layer.layout, 'text-field': ENGLISH_NAME_LAYERS.has(l.id) ? ENGLISH_NAME : LOCAL_NAME } } as AnyLayer
       }
       if (l.id === 'places_locality') {
+        // Single anchor (not 4-way variable-anchor): overlapping unclipped border tiles collide on the same box and
+        // deduplicate cleanly instead of flipping a second copy to the opposite side, and placement is ~4x cheaper.
+        const { 'text-variable-anchor': _va, 'text-radial-offset': _ro, ...restLayout } = (layer.layout ?? {}) as Record<string, unknown>
         // villages/hamlets get their own layer below (circle + label beside it)
-        layer = { ...layer, filter: ['all', ['==', ['get', 'kind'], 'locality'], ['!', ['in', ['get', 'kind_detail'], ['literal', VILLAGE_KINDS]]]] } as AnyLayer
+        layer = {
+          ...layer,
+          filter: ['all', ['==', ['get', 'kind'], 'locality'], ['!', ['in', ['get', 'kind_detail'], ['literal', VILLAGE_KINDS]]]],
+          layout: { ...restLayout, 'text-anchor': 'bottom', 'text-offset': [0, -0.3], 'text-justify': 'center' },
+        } as AnyLayer
       }
       return layer
     })
@@ -267,12 +281,15 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
       )
     }
     if (base === 'places_locality') {
+      const { 'text-variable-anchor': _va, 'text-radial-offset': _ro, ...restLayout } = (l.layout ?? {}) as Record<string, unknown>
       out.push({
         ...l,
         id: `places_village${sfx}`,
         minzoom: 9,
         filter: ['all', ['==', ['get', 'kind'], 'locality'], ['in', ['get', 'kind_detail'], ['literal', VILLAGE_KINDS]]],
-        layout: { ...l.layout, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.7, 'text-justify': 'auto' },
+        // Single fixed anchor: prevents duplicate village labels across overlapping country basemap tiles
+        // (e.g. "Badín • Badín") and cuts label collision work ~4x.
+        layout: { ...restLayout, 'text-anchor': 'left', 'text-offset': [0.6, 0], 'text-justify': 'left' },
       } as AnyLayer)
     }
   }
