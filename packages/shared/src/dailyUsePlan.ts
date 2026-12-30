@@ -138,14 +138,15 @@ export function loadDailyUsePlans(nowMs: number = Date.now()): Promise<DailyUseP
 
 const EURO_PREFIXES = [...new Set(Object.values(REGION_ICAO_PREFIXES).flat())].join('|')
 const AREA_DESIGNATOR_RE = new RegExp(
-  `^([A-Z]{2}[DR]\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})-(?:[DRP]|T[RS]A)\\s?\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})P\\d{1,4}[A-Z]?|[A-Z]{2}T[RS]A\\s?\\d{1,4}[A-Z]?)\\b`,
+  `^([A-Z]{2}[DR]\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})[\\s-](?:[DRP]|T[RS]A)[\\s-]?\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})P\\d{1,4}[A-Z]?|[A-Z]{2}T[RS]A\\s?\\d{1,4}[A-Z]?)\\b`,
   'i',
 )
 
 /**
  * The designator an area's name starts with ("ESR22A VÄTTERN" -> "ESR22A",
- * "LZR24 MALACKY" -> "LZR24", "LZTRA 3" -> "LZTRA3", "LH-D52 KŐSZEG" -> "LHD52"),
- * or null for an area that is not a restricted / danger / prohibited / TRA / TSA area.
+ * "LZR24 MALACKY" -> "LZR24", "LZTRA 3" -> "LZTRA3", "LH-D52 KŐSZEG" -> "LHD52",
+ * "LO R 18 RHEINDELTA" -> "LOR18"), or null for an area that is not a restricted
+ * / danger / prohibited / TRA / TSA area.
  */
 export function areaDesignator(name: string): string | null {
   const m = AREA_DESIGNATOR_RE.exec(name.trim())

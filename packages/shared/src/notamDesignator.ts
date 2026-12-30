@@ -24,11 +24,12 @@ import { REGION_ICAO_PREFIXES } from './notamRelevance'
 const EURO_PREFIXES = [...new Set(Object.values(REGION_ICAO_PREFIXES).flat())].join('|')
 
 // Optional trailing sector letter: "ESR15A", "EFR143B", "LZP1", "LZTRA4A", "LZTSA1",
-// "LKR9", "LKTSA42", "LH-D52", "LH-TRA11A".
-// Known European prefixes also allow an optional hyphen (e.g. Hungary's "LH-D52", "LH-TRA11A"),
-// and TRA/TSA allows a single space between prefix and number ("LZTRA 4A" -> "LZTRA4A").
+// "LKR9", "LKTSA42", "LH-D52", "LH-TRA11A", "LO R 18", "LO D 21".
+// Known European prefixes also allow an optional hyphen or space separator (e.g.
+// Hungary's "LH-D52", Austria's "LO R 18" / "LO D 21"), and TRA/TSA allows a single
+// space between prefix and number ("LZTRA 4A" -> "LZTRA4A").
 const DESIGNATOR_RE = new RegExp(
-  `\\b([A-Z]{2}[RD]\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})-(?:[RDP]|T[RS]A)\\s?\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})P\\d{1,4}[A-Z]?|[A-Z]{2}T[RS]A\\s?\\d{1,4}[A-Z]?)\\b`,
+  `\\b([A-Z]{2}[RD]\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})[\\s-](?:[RDP]|T[RS]A)[\\s-]?\\d{1,4}[A-Z]?|(?:${EURO_PREFIXES})P\\d{1,4}[A-Z]?|[A-Z]{2}T[RS]A\\s?\\d{1,4}[A-Z]?)\\b`,
   'g',
 )
 

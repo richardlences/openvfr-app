@@ -202,8 +202,8 @@ def map_airspace_class_type(raw_type: str, raw_class: str, name: str = "") -> tu
     c = raw_class.strip().upper()
     n = name.strip().upper()
 
-    # Skip FIR/UIR/FIS sectors — OpenVFR does not draw whole-FIR polygons as airspace
-    if t in ("FIR", "UIR", "SECTOR", "PART", "OTA"):
+    # Skip FIR/UIR/FIS sectors and unpublished draft polygons
+    if t in ("FIR", "UIR", "SECTOR", "PART", "OTA", "DRAFT"):
         return None
     if t == "P":
         return ("R", "P")
@@ -221,8 +221,8 @@ def map_airspace_class_type(raw_type: str, raw_class: str, name: str = "") -> tu
         if "DROPZONE" in n or "SKYDIVE" in n or re.search(r"\b[A-Z]{2}SDZ", n):
             return ("PARA", "PARA")
         return ("GLDR", "GLDR")
-    if t in ("MODEL", "DRONE"):
-        return ("MODEL", t)
+    if t in ("MODEL", "DRONE", "DRA"):
+        return ("MODEL", "MODEL" if t == "DRA" else t)
     if t == "PARA":
         return ("PARA", "PARA")
     if t in ("NRA", "PROTECT"):
@@ -771,15 +771,22 @@ def map_obstacle_kind(raw_type: str) -> str:
     t = raw_type.lower()
     if any(k in t for k in ("wind", "turbine", "větr", "vetr", "szél", "szel")):
         return "wind_turbine"
-    if any(k in t for k in ("chimney", "stack", "komín", "komin", "kémény", "kemeny")):
+    if any(k in t for k in ("chimney", "stack", "komín", "komin", "kémény", "kemeny", "schornstein", "kamin")):
         return "chimney"
-    if any(k in t for k in ("building", "bridge", "cooling", "silo", "budov", "most", "chlad", "épület", "híd")):
+    if any(
+        k in t
+        for k in (
+            "building", "bridge", "cooling", "silo", "budov", "most", "chlad",
+            "épület", "híd", "gebäude", "gebaude", "brücke", "brucke", "kühlturm", "kuhlturm", "kraftwerk",
+        )
+    ):
         return "building"
     if any(
         k in t
         for k in (
             "tower", "mast", "pole", "antenna", "pylon", "spire", "flare", "navaid",
             "stožár", "stozar", "věž", "vez", "vysílač", "vysilac", "torony", "árboc",
+            "turm", "antenne", "sendemast", "seilbahn", "cable", "freileitung",
         )
     ):
         return "tower"
@@ -845,13 +852,16 @@ def merge_obstacles(
 
 def classify_chart_kind(title: str) -> str:
     t = title.upper()
-    if "VISUAL APPROACH" in t or "VFR ARRIVAL" in t or "VFR DEPARTURE" in t or "VFRC" in t or "VAC" in t:
+    if (
+        "VISUAL APPROACH" in t or "VFR ARRIVAL" in t or "VFR DEPARTURE" in t
+        or "CHART FOR VFR" in t or "SICHTFLUGKARTE" in t or "VFRC" in t or "VAC" in t
+    ):
         return "VAC"
     if "PARKING" in t or "DOCKING" in t or "PDC" in t:
         return "PDC"
     if "GROUND MOVEMENT" in t or "TAXI" in t or "GMC" in t or "TRCA" in t:
         return "GMC"
-    if "AERODROME CHART" in t or "HELIPORT CHART" in t or "ADC" in t:
+    if "AERODROME CHART" in t or "HELIPORT CHART" in t or "FLUGPLATZKARTE" in t or "ADC" in t:
         return "ADC"
     if "OBSTACLE" in t or "TERRAIN" in t or "AOC" in t or "PATC" in t:
         return "OBST"

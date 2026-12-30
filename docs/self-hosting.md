@@ -251,6 +251,26 @@ VFR Manual PDF charts for the web app, include
 Geofabrik `europe/hungary-latest.osm.pbf` extract for
 landuse/landmarks/water.
 
+### Austria (`at` / LOVV FIR) quick-start pipeline
+
+For Austria, `scripts/build-austria-data.py` builds the aviation GeoJSON
+datasets, official ICAO Area 1 obstacles (Austro Control `.xlsx`, CC BY 4.0),
+eAIP AD 2 / AD 3 charts index, `search-index.json` and `manifest.json`
+directly from public OpenFlightMaps (`lovv`) and Austro Control
+(`eaip.austrocontrol.at` / `austrocontrol.at`) sources (optionally merging
+OpenAIP obstacles when `OPENAIP_API_KEY` is set):
+
+```sh
+python3 scripts/build-austria-data.py --out-dir apps/web/public/tiles
+```
+
+To allow the API chart pass-through to stream official Austrian AD 2 / AD 3
+PDF charts for the web app, include `eaip.austrocontrol.at` in
+`CHART_DOCUMENT_HOSTS`. For the Austria basemap extract (bbox
+`9.5,46.4,17.2,49.0`), use `pmtiles extract` on a Protomaps build and the
+Geofabrik `europe/austria-latest.osm.pbf` extract for
+landuse/landmarks/water.
+
 ## 3. Auth / API configuration
 
 The `api` service (Hono) needs these environment variables — copy the

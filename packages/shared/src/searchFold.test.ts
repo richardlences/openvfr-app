@@ -51,6 +51,14 @@ describe('foldForSearch', () => {
     expect(foldForSearch('Dunaújváros')).toBe('DUNAUJVAROS')
     expect(foldForSearch('Bük-fürdő')).toBe('BUK-FURDO')
   })
+  it('Austrian', () => {
+    expect(foldForSearch('Vöslau')).toBe('VOSLAU')
+    expect(foldForSearch('Völtendorf')).toBe('VOLTENDORF')
+    expect(foldForSearch('Klagenfurt-Wörthersee')).toBe('KLAGENFURT-WORTHERSEE')
+    expect(foldForSearch('St. Georgen am Ybbsfeld')).toBe('ST. GEORGEN AM YBBSFELD')
+    expect(foldForSearch('Schärding-Suben')).toBe('SCHARDING-SUBEN')
+    expect(foldForSearch('Punitz-Güssing')).toBe('PUNITZ-GUSSING')
+  })
   it('is the plain upper case for ASCII, and a decomposed accent folds the same as a composed one', () => {
     expect(foldForSearch('Stockholm Arlanda ESSA')).toBe('STOCKHOLM ARLANDA ESSA')
     expect(foldForSearch('A\u0308')).toBe(foldForSearch('Ä'))

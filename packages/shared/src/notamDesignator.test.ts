@@ -32,12 +32,15 @@ describe('extractDesignators', () => {
     expect(extractDesignators('LZTRA4A AND LZTRA 7Y AND LZTSA1 ACT')).toEqual(['LZTRA4A', 'LZTRA7Y', 'LZTSA1'])
   })
 
-  it('extracts Czech and Hungarian designators including hyphenated LH- forms', () => {
+  it('extracts Czech, Hungarian, and Austrian designators including hyphenated and space-separated forms', () => {
     expect(extractDesignators('LKR9 PRAHA, LKD8 OTVICE, LKP2 TEMELIN, LKTRA36 AND LKTSA42 ACT')).toEqual([
       'LKR9', 'LKD8', 'LKP2', 'LKTRA36', 'LKTSA42',
     ])
     expect(extractDesignators('LHR1 BUDAPEST, LH-D52 KOSZEG, LHP1 PAKS AND LH-TRA11A ACT')).toEqual([
       'LHR1', 'LHD52', 'LHP1', 'LHTRA11A',
+    ])
+    expect(extractDesignators('RESTRICTED AREA LO R 18 RHEINDELTA AND LO D 21 LIZUM ACT')).toEqual([
+      'LOR18', 'LOD21',
     ])
   })
 

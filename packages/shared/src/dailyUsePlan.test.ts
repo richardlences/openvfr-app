@@ -201,10 +201,12 @@ describe('dailyUsePlan', () => {
     // Swedish plan alone says nothing about Slovak areas
     expect(dailyUsePlanLines('LZR24 MALACKY', parseDailyUsePlans(seFile), NOW)).toBeNull()
 
-    // Czech and Hungarian areaDesignator + plan isolation
+    // Czech, Hungarian, and Austrian areaDesignator + plan isolation
     expect(areaDesignator('LKTSA42 SOKOLOV')).toBe('LKTSA42')
     expect(areaDesignator('LH-D52 KŐSZEG')).toBe('LHD52')
     expect(areaDesignator('LHTRA11A / PAPA ALPHA')).toBe('LHTRA11A')
+    expect(areaDesignator('LO R 18 RHEINDELTA')).toBe('LOR18')
+    expect(areaDesignator('LO D 21 LIZUM')).toBe('LOD21')
     const czFile = {
       schema: 'openvfr.activation/1',
       country: 'cz',

@@ -60,8 +60,8 @@ describe('buildAirspaceIndex', () => {
     expect([...r.matchedNotamIds].sort()).toEqual(['sk1', 'sk2', 'sk3'])
   })
 
-  it('indexes Czech and Hungarian restricted, prohibited, danger, TRA and TSA areas and matches hyphenated NOTAMs', () => {
-    const czHu: FeatureCollection = {
+  it('indexes Czech, Hungarian, and Austrian restricted, prohibited, danger, TRA and TSA areas and matches hyphenated/spaced NOTAMs', () => {
+    const central: FeatureCollection = {
       type: 'FeatureCollection',
       features: [
         area('LKP2 TEMELÍN', 'R', 0),
@@ -69,19 +69,23 @@ describe('buildAirspaceIndex', () => {
         area('LHD52 / KŐSZEG', 'D', 4),
         area('LHTRA11A / PAPA ALPHA', 'TRA', 6),
         area('LHTRA11B / PAPA BRAVO', 'TRA', 8),
+        area('LO R 18 RHEINDELTA', 'R', 10),
+        area('LO D 21 LIZUM', 'D', 12),
       ],
     }
-    const idx = buildAirspaceIndex(czHu)
-    expect(idx.map(e => e.designator)).toEqual(['LKP2', 'LKTSA42', 'LHD52', 'LHTRA11A', 'LHTRA11B'])
+    const idx = buildAirspaceIndex(central)
+    expect(idx.map(e => e.designator)).toEqual(['LKP2', 'LKTSA42', 'LHD52', 'LHTRA11A', 'LHTRA11B', 'LOR18', 'LOD21'])
     const r = matchNotamsToAirspace(idx, [
       notam('cz1', 'LKP2 TEMELIN AND LKTSA 42 ACT'),
       notam('hu1', 'DANGER AREA LH-D52 ACTIVE GND-2300FT'),
       notam('hu2', 'LH-TRA11 ACT'),
+      notam('at1', 'RESTRICTED AREA LO R 18 RHEINDELTA AND LO D 21 ACT'),
     ])
     expect(r.matches.map(m => m.airspaceName).sort()).toEqual([
-      'LHD52 / KŐSZEG', 'LHTRA11A / PAPA ALPHA', 'LHTRA11B / PAPA BRAVO', 'LKP2 TEMELÍN', 'LKTSA42 SOKOLOV',
+      'LHD52 / KŐSZEG', 'LHTRA11A / PAPA ALPHA', 'LHTRA11B / PAPA BRAVO',
+      'LKP2 TEMELÍN', 'LKTSA42 SOKOLOV', 'LO D 21 LIZUM', 'LO R 18 RHEINDELTA',
     ])
-    expect([...r.matchedNotamIds].sort()).toEqual(['cz1', 'hu1', 'hu2'])
+    expect([...r.matchedNotamIds].sort()).toEqual(['at1', 'cz1', 'hu1', 'hu2'])
   })
 })
 
