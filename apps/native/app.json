@@ -93,6 +93,7 @@
       "./plugins/withAndroidLargeHeap",
       "./plugins/withAndroidDisableLintVital",
       "./plugins/withAndroidGradleHeap",
+      "./plugins/withAndroidGradleVersion",
       "./plugins/withAndroidR8",
       "./plugins/withAndroidNativeDebugSymbols",
       [

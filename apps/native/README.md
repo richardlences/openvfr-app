@@ -22,7 +22,7 @@ React Native (bare Expo) app — the native companion to the open-vfr PWA.
 | Node | 22+ | JS toolchain |
 | pnpm | 11+ (via corepack) | Package manager |
 | Android Studio | 2024+ | Android SDK + build tools |
-| Java (JDK) | 17 | Gradle builds |
+| Java (JDK) | 27 | Gradle builds (Gradle 9.9.4 via `withAndroidGradleVersion`) |
 
 > **iOS:** Xcode 16+ required; macOS only. All instructions below are Android-focused.
 
