@@ -144,3 +144,56 @@ describe('radii per platform', () => {
     expect(WEB_RADII.landmark(12)).toBe(landmarkRadius(12))
   })
 })
+
+describe('lazy blocker callback', () => {
+  const v = view({ zoom: 12, bearing: 15, width: 400, height: 800 })
+  const pt = (name: string, lon: number, lat: number, props: Record<string, unknown>) =>
+    ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [lon, lat] }, properties: { name, ...props } })
+
+  it('skips querying blockers when no movable points are on screen', () => {
+    const fc: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [pt('FAR', 10.0, 50.0, { wp_type: 'RP' }), pt('MRP1', v.lon, v.lat, { wp_type: 'MRP' })],
+    }
+    let called = false
+    const out = displaceWaypoints(fc, () => { called = true; return [] }, v)
+    expect(called).toBe(false)
+    expect(out).toBe(fc)
+  })
+
+  it('produces identical results with array blockers and a box callback', () => {
+    const fc: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [pt('RP1', v.lon, v.lat, { wp_type: 'RP' }), pt('MRP1', v.lon + 0.001, v.lat + 0.0005, { wp_type: 'MRP' })],
+    }
+    const blockers = [
+      { lon: v.lon, lat: v.lat, r: 8 },
+      { lon: v.lon + 0.0005, lat: v.lat + 0.0001, r: 6 },
+      { lon: 25.0, lat: 65.0, r: 8 },
+    ]
+    let queriedBox: readonly [number, number, number, number] | null = null
+    const fromArray = displaceWaypoints(fc, blockers, v)
+    const fromBox = displaceWaypoints(fc, (box) => {
+      queriedBox = box
+      const [minLon, minLat, maxLon, maxLat] = box
+      return blockers.filter(b => b.lon >= minLon && b.lon <= maxLon && b.lat >= minLat && b.lat <= maxLat)
+    }, v)
+    expect(queriedBox).not.toBeNull()
+    expect(fromBox).toEqual(fromArray)
+  })
+
+  it('displaces accurately when bearing is non-zero (Track Up / Course Up)', () => {
+    const rot = view({ zoom: 14, bearing: 90, width: 800, height: 600 })
+    const fc: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [pt('RP1', rot.lon + 0.001, rot.lat, { wp_type: 'RP' })],
+    }
+    const blocker = { lon: rot.lon + 0.001, lat: rot.lat, r: landmarkRadius(rot.zoom) }
+    const out = displaceWaypoints(fc, [blocker], rot)
+    const p = out.features[0] as unknown as { geometry: Point; properties: Record<string, unknown> }
+    expect(p.properties['displaced']).toBe(true)
+    const [bx, by] = toScreen(blocker.lon, blocker.lat, rot)
+    const [px, py] = toScreen(p.geometry.coordinates[0], p.geometry.coordinates[1], rot)
+    expect(Math.hypot(px - bx, py - by)).toBeGreaterThanOrEqual(blocker.r + reportingRadius(rot.zoom))
+  })
+})

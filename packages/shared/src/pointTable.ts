@@ -167,6 +167,23 @@ export function eachPlaceIn(source: PointSource | null | undefined, box: PointBo
   for (const f of source.features) if (isPointIn(f, box)) use(f.geometry.coordinates[0]!, f.geometry.coordinates[1]!)
 }
 
+/** Places in the box in arbitrary order (no intermediate array or sort), for hot paths like declutter. */
+export function visitPlacesIn(source: PointSource | null | undefined, box: PointBox, use: (lng: number, lat: number) => void): void {
+  if (!source) return
+  const [minLng, minLat, maxLng, maxLat] = box
+  if (!(minLat <= maxLat) || !(minLng <= maxLng)) return
+  if (isPointTable(source)) {
+    const end = source.bandStart[band(maxLat) + 1]!
+    const lng = source.lng, lat = source.lat, order = source.order
+    for (let k = source.bandStart[band(minLat)]!; k < end; k++) {
+      const i = order[k]!, x = lng[i]!, y = lat[i]!
+      if (x >= minLng && x <= maxLng && y >= minLat && y <= maxLat) use(x, y)
+    }
+    return
+  }
+  for (const f of source.features) if (isPointIn(f, box)) use(f.geometry.coordinates[0]!, f.geometry.coordinates[1]!)
+}
+
 export function pointCount(source: PointSource | null | undefined): number {
   return !source ? 0 : isPointTable(source) ? source.length : source.features.length
 }

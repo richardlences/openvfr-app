@@ -93,7 +93,7 @@ import { buildTerrainColorExpr } from '@open-vfr/shared/terrainColor'
 import { terrainColorLiveAltFt } from '../utils/terrainColorAlt'
 import { useWindGrid } from '../hooks/useWindGrid'
 import { useSafetyPoints, useTileData, useMapData } from '../hooks/useTileData'
-import { eachPlaceIn, type PointSource } from '@open-vfr/shared/pointTable'
+import { visitPlacesIn, type PointSource } from '@open-vfr/shared/pointTable'
 import { useTileDataTick, createTileDerived, useTileDerived } from '../utils/tileDerived'
 import { parseAerodromeDetails, localAreaInfo, AREA_KINDS } from '@open-vfr/shared/aerodromeDetails'
 import { ChartOverlayLayer } from './ChartOverlay'
@@ -107,7 +107,7 @@ import { DETAILS_MIN_ZOOM, DETAIL_TAP_EDGE_LAYERS, DETAIL_TAP_FILL_LAYERS, NSA_H
 import { getCircuitFocus, setCircuitFocus, useCircuitFocus } from '../utils/circuitFocus'
 import { useRelevantAerodromes } from '../utils/relevantAerodrome'
 import { setCameraView, useCameraView } from '../utils/cameraView'
-import { displaceReportingPoints, displaceWaypoints, NATIVE_RADII, sameDisplacement, waypointBlockers, type Blocker } from '@open-vfr/shared/symbolDeclutter'
+import { displaceReportingPoints, displaceWaypoints, NATIVE_RADII, sameDisplacement, type Blocker } from '@open-vfr/shared/symbolDeclutter'
 import { setDisplacedWaypoints, useDisplacedWaypoints } from '../utils/displacedWaypoints'
 import { LogManager } from '@maplibre/maplibre-react-native'
 import { createValueStore, useStoreValue, type ValueStore } from '../utils/valueStore'
@@ -857,14 +857,31 @@ const DisplayTileLayers = React.memo(function DisplayTileLayers({ kind, countrie
   /** Per country: a filter its layers also need (airspace: hide what another shown archive draws). */
   extraFilter?: Readonly<Record<string, unknown[]>>
 }) {
+  const mounted = useMemo(
+    () => archives.filter(a => countries.includes(a.cc) && a.pointTiles[kind]),
+    [archives, countries, kind],
+  )
+  const resolvedByCc = useMemo(() => {
+    const out: Record<string, LayerProps[]> = {}
+    for (const { cc } of mounted) {
+      const extra = extraFilter?.[cc]
+      out[cc] = layers.map(p => ({
+        ...p,
+        id: `${p.id}@${cc}`,
+        'source-layer': kind,
+        beforeId: p.id,
+        ...(extra ? { filter: withFilter((p as { filter?: unknown }).filter, extra) as any } : {}),
+      } as LayerProps))
+    }
+    return out
+  }, [mounted, layers, extraFilter, kind])
   return (
     <>
-      {archives.filter(a => countries.includes(a.cc) && a.pointTiles[kind]).map(({ cc, pointTiles }) => (
-        <VectorSource key={`${kind}-tiles@${cc}|${pointTiles[kind]}`} id={`${kind}-tiles@${cc}`} url={pointTiles[kind]!} onPress={() => {}}
+      {mounted.map(({ cc, pointTiles }) => (
+        <VectorSource key={`${kind}-tiles@${cc}|${pointTiles[kind]}`} id={`${kind}-tiles@${cc}`} url={pointTiles[kind]!} onPress={NOOP_PRESS}
           attribution={kind === 'landmarks' || kind === 'aeroways' || kind === 'summits' ? '© <a href="https://openstreetmap.org">OpenStreetMap</a> contributors (ODbL)' : undefined}>
-          {layers.map(p => (
-            <Layer key={p.id} {...p} id={`${p.id}@${cc}`} {...{ 'source-layer': kind } as any} beforeId={p.id}
-              {...(extraFilter?.[cc] ? { filter: withFilter((p as { filter?: unknown }).filter, extraFilter[cc]) as any } : {})} />
+          {resolvedByCc[cc]!.map(p => (
+            <Layer key={p.id} {...p} />
           ))}
         </VectorSource>
       ))}
@@ -878,11 +895,14 @@ function withFilter(base: unknown, extra: unknown[]): unknown[] {
 
 /** A per-country basemap layer as a component, inserted below its slot (see @open-vfr/shared/basemapStack slots);
  *  hidden (visibility none, not unmounted) when its base id is switched off (BASEMAP_TOGGLE_LAYERS). */
-function StackLayer({ spec, hidden }: { spec: AnyLayer; hidden: ReadonlySet<string> }) {
-  const off = hidden.size > 0 && hidden.has(stackBaseId(spec.id))
-  const props = off ? { ...spec, layout: { ...(spec.layout ?? {}), visibility: 'none' } } : spec
-  return <Layer {...(props as unknown as React.ComponentProps<typeof Layer>)} beforeId={stackSlotId(spec.id)} />
-}
+const StackLayer = React.memo(function StackLayer({ spec, off }: { spec: AnyLayer; off: boolean }) {
+  const props = useMemo(
+    () => (off ? { ...spec, layout: { ...(spec.layout ?? {}), visibility: 'none' } } : spec),
+    [spec, off],
+  )
+  const beforeId = useMemo(() => stackSlotId(spec.id), [spec.id])
+  return <Layer {...(props as unknown as React.ComponentProps<typeof Layer>)} beforeId={beforeId} />
+})
 
 const LANDUSE_FILLS = [
   { k: 'farmland',    kind: 'farmland',    col: FARMLAND_CREAM },
@@ -972,7 +992,7 @@ function TrafficLayer({ store }: { store: ValueStore<FeatureCollection> }) {
   return (
     // onPress (a no-op): a source only adds its features to the map's press payload when it has a
     // press handler -- without it a tap on an aircraft never reached handleFeatureTap.
-    <GeoJSONSource id="traffic-src" data={trafficFC} onPress={() => {}}>
+    <GeoJSONSource id="traffic-src" data={trafficFC} onPress={NOOP_PRESS}>
       {([[1, '#22c55e'], [2, '#eab308'], [3, '#ef4444']] as const).map(([u, c]) => (
         <Layer
           key={u}
@@ -1529,16 +1549,208 @@ function areaContaining(data: GeoJSON.FeatureCollection | null, lng: number, lat
   return best?.f
 }
 
-/** Landmark and obstacle symbols the map draws near the camera: the places a reporting point is moved clear of (symbolDeclutter). */
-function symbolBlockers(landmarks: PointSource | null | undefined, obstacles: PointSource | null | undefined,
-  showLandmarks: boolean, showObstacles: boolean, cam: { lon: number; lat: number; zoom: number }): Blocker[] {
-  const out: Blocker[] = []
-  const span = 0.9 * 360 / 2 ** cam.zoom * 2              // about two screen widths (degrees), generous: the exact cut is the screen in displaceReportingPoints
-  const box = [cam.lon - span, cam.lat - span, cam.lon + span, cam.lat + span] as const
-  const add = (points: PointSource | null | undefined, r: number) => eachPlaceIn(points, box, (lon, lat) => { out.push({ lon, lat, r }) })
-  if (cam.zoom >= 10 && showLandmarks) add(landmarks, NATIVE_RADII.landmark(cam.zoom))
-  if (cam.zoom >= 11 && showObstacles) add(obstacles, NATIVE_RADII.obstacle(cam.zoom))
-  return out
+const PAST_TRACK_FILTER = ['==', ['get', 'kind'], 'track'] as any
+const PAST_GAP_FILTER = ['==', ['get', 'kind'], 'gap'] as any
+const PAST_TRACK_PAINT = { 'line-color': FLOWN_COLOR, 'line-width': 3, 'line-opacity': 0.85 } as any
+const PAST_GAP_PAINT = { 'line-color': FLOWN_GAP_COLOR, 'line-width': 3, 'line-opacity': 0.9, 'line-dasharray': [1.5, 2] } as any
+const LIVE_TRAIL_LAYOUT = { 'line-cap': 'round', 'line-join': 'round' } as any
+const RULER_PTS_PAINT = { 'circle-radius': 6, 'circle-color': '#facc15', 'circle-stroke-width': 2, 'circle-stroke-color': '#000000' } as any
+const RULER_LINE_PAINT = { 'line-color': '#facc15', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.9 } as any
+const ROUTE_GHOST_PAINT = { 'line-color': theme.accentMagenta, 'line-width': ROUTE_LINE_WIDTH, 'line-dasharray': [6, 3], 'line-opacity': 0.3 } as any
+const ROUTE_CASING_PAINT = { 'line-color': 'rgba(15,10,30,0.2)', 'line-width': ROUTE_CASING_WIDTH } as any
+const ROUTE_LINE_PAINT = { 'line-color': ['case', ['boolean', ['get', 'preview'], false], DRAG_ROUTE_COLOR, theme.accentMagenta], 'line-width': ROUTE_LINE_WIDTH, 'line-dasharray': [6, 3] } as any
+const ROUTE_UNLOCKED_PAINT = { 'line-color': DRAG_ROUTE_COLOR, 'line-width': 12, 'line-opacity': 0.35 } as any
+const ROUTE_HIT_PAINT = { 'line-color': '#000000', 'line-opacity': 0.01, 'line-width': 22 } as any
+const ROUTE_DIR_LAYOUT = {
+  'symbol-placement': 'line', 'symbol-spacing': ROUTE_CHEVRON_SPACING_PX,
+  'text-field': '>', 'text-size': 16, 'text-font': ['Noto Sans Medium'],
+  'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map', 'text-keep-upright': false,
+  'text-allow-overlap': false, 'text-ignore-placement': true, 'text-padding': 2,
+} as any
+const ROUTE_DIR_PAINT = { 'text-color': theme.accentMagenta, 'text-halo-color': theme.surfaceBase, 'text-halo-width': 1.5 } as any
+const ROUTE_LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#8b14b0', 'text-halo-width': 1.5 } as any
+const ROUTE_LABEL_VARIANTS = [['route-leg-labels-short', 'labelShort'], ['route-leg-labels-mid', 'labelMid'], ['route-leg-labels-full', 'labelFull']] as const
+const ROUTE_LABEL_LAYOUTS = Object.fromEntries(ROUTE_LABEL_VARIANTS.map(([id, prop]) => [id, {
+  'symbol-placement': 'line-center',
+  'text-field': ['get', prop], 'text-font': ['Noto Sans Medium'], 'text-size': 11,
+  'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map',
+  'text-offset': [0, -1.1],
+  'text-allow-overlap': false, 'text-ignore-placement': false, 'text-padding': 2,
+} as any]))
+const ROUTE_PTS_CASING_PAINT = {
+  'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 11, 0], 8, 11],
+  'circle-color': 'rgba(0,0,0,0)',
+  'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 1.5, 0], 8, 1.5],
+  'circle-stroke-color': 'rgba(15,10,30,0.7)',
+} as any
+const ROUTE_PTS_CIRCLE_PAINT = {
+  'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 9, 0], 8, 9],
+  'circle-color': '#ffffff', 'circle-opacity': 0.15,
+  'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 2.5, 0], 8, 2.5],
+  'circle-stroke-color': theme.accentMagenta,
+} as any
+const ROUTE_END_SELECTED_PAINT = { 'circle-radius': 15, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-width': 3, 'circle-stroke-color': DRAG_ROUTE_COLOR } as any
+const ROUTE_PTS_LABEL_LAYOUT = {
+  'text-field': ['step', ['zoom'], ['case', ['get', 'endpoint'], ['get', 'name'], ''], 8, ['case', ['get', 'snapped'], '', ['get', 'name']]],
+  'text-size': 11, 'text-offset': [0, -1.6], 'text-font': ['Noto Sans Medium'],
+} as any
+const ROUTE_PTS_LABEL_PAINT = { 'text-color': theme.accentMagenta, 'text-halo-color': theme.surfaceBase, 'text-halo-width': 1.5 } as any
+
+/** Memoized overlay sources that do not change on every GPS/sim tick, so AviationMap re-renders do not re-stringify their GeoJSON. */
+const PastTrackLayer = React.memo(function PastTrackLayer({ pastTrack, pastTrackGeoJson }: {
+  pastTrack?: [number, number][]; pastTrackGeoJson?: FeatureCollection
+}) {
+  const data = useMemo<FeatureCollection | null>(() => {
+    if (!pastTrack || pastTrack.length <= 1) return null
+    return pastTrackGeoJson ?? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { kind: 'track' }, geometry: { type: 'LineString', coordinates: pastTrack } }] }
+  }, [pastTrack, pastTrackGeoJson])
+  if (!data) return null
+  return (
+    <GeoJSONSource id="past-track-src" data={data}>
+      <Layer id="past-track-line" type="line" filter={PAST_TRACK_FILTER} paint={PAST_TRACK_PAINT} />
+      <Layer id="past-track-gap-line" type="line" filter={PAST_GAP_FILTER} paint={PAST_GAP_PAINT} />
+    </GeoJSONSource>
+  )
+})
+
+const LiveTrailLayer = React.memo(function LiveTrailLayer({ liveTrailFC }: { liveTrailFC: FeatureCollection | null }) {
+  return (
+    <GeoJSONSource id="live-trail-src" data={liveTrailFC ?? EMPTY_FC}>
+      <Layer id="live-trail-line" type="line" filter={PAST_TRACK_FILTER} layout={LIVE_TRAIL_LAYOUT} paint={PAST_TRACK_PAINT} />
+      <Layer id="live-trail-gap-line" type="line" filter={PAST_GAP_FILTER} paint={PAST_GAP_PAINT} />
+    </GeoJSONSource>
+  )
+})
+
+const TrajectoryLayer = React.memo(function TrajectoryLayer({ data }: { data: FeatureCollection }) {
+  if (data.features.length === 0) return null
+  return (
+    <GeoJSONSource id="trajectory-src" data={data}>
+      <Layer id="trajectory-line" type="line" filter={TRAJ_LINE_FILTER} paint={TRAJ_PAINT} />
+      <Layer id="trajectory-ticks" type="line" filter={TRAJ_TICK_FILTER} paint={TRAJ_PAINT} />
+    </GeoJSONSource>
+  )
+})
+
+const RulerLayers = React.memo(function RulerLayers({ rulerPoints }: { rulerPoints?: RouteWaypoint[] }) {
+  const ptsData = useMemo<FeatureCollection | null>(() => (!rulerPoints || rulerPoints.length < 1 ? null : {
+    type: 'FeatureCollection',
+    features: rulerPoints.map((p, i) => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
+      properties: { label: i === 0 ? 'A' : 'B' },
+    })),
+  }), [rulerPoints])
+  const lineData = useMemo<FeatureCollection | null>(() => (!rulerPoints || rulerPoints.length !== 2 ? null : {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: rulerPoints.map((p) => [p.lng, p.lat]) },
+      properties: {},
+    }],
+  }), [rulerPoints])
+  return (
+    <>
+      {ptsData && (
+        <GeoJSONSource id="ruler-pts-src" data={ptsData}>
+          <Layer id="ruler-pts-circle" type="circle" paint={RULER_PTS_PAINT} />
+        </GeoJSONSource>
+      )}
+      {lineData && (
+        <GeoJSONSource id="ruler-line-src" data={lineData}>
+          <Layer id="ruler-line" type="line" paint={RULER_LINE_PAINT} />
+        </GeoJSONSource>
+      )}
+    </>
+  )
+})
+
+const RouteLinesLayer = React.memo(function RouteLinesLayer({
+  hasLegs, ghostLegs, routeLegs, chevronLegs, legLabelsFC, unlockedLeg, legPressable, legHasHit,
+}: {
+  hasLegs: boolean
+  ghostLegs: FeatureCollection | null
+  routeLegs: FeatureCollection
+  chevronLegs: FeatureCollection
+  legLabelsFC: FeatureCollection | null
+  unlockedLeg: number | null
+  legPressable: boolean
+  legHasHit: boolean
+}) {
+  const unlockedFilter = useMemo(() => (unlockedLeg != null ? ['==', ['get', 'legIndex'], unlockedLeg] : null), [unlockedLeg])
+  return (
+    <>
+      {hasLegs && (
+        <>
+          {ghostLegs && (
+            <GeoJSONSource id="route-ghost-src" data={ghostLegs}>
+              <Layer id="route-ghost-line" type="line" paint={ROUTE_GHOST_PAINT} />
+            </GeoJSONSource>
+          )}
+          <GeoJSONSource id="route-legs-src" data={routeLegs} onPress={legPressable ? NOOP_PRESS : undefined}>
+            <Layer key="route-legs-casing" id="route-legs-casing" type="line" paint={ROUTE_CASING_PAINT} />
+            <Layer key="route-legs-line" id="route-legs-line" type="line" paint={ROUTE_LINE_PAINT} />
+            {unlockedFilter && (
+              <Layer key="route-leg-unlocked" id="route-leg-unlocked" type="line" filter={unlockedFilter as any} paint={ROUTE_UNLOCKED_PAINT} />
+            )}
+            {legHasHit && (
+              <Layer key="route-legs-hit" id="route-legs-hit" type="line" paint={ROUTE_HIT_PAINT} />
+            )}
+          </GeoJSONSource>
+          <GeoJSONSource id="route-chevrons-src" data={chevronLegs}>
+            <Layer key="route-legs-dir" id="route-legs-dir" type="symbol" layout={ROUTE_DIR_LAYOUT} paint={ROUTE_DIR_PAINT} />
+          </GeoJSONSource>
+        </>
+      )}
+      {legLabelsFC && (
+        <GeoJSONSource id="route-leg-labels-src" data={legLabelsFC}>
+          {ROUTE_LABEL_VARIANTS.map(([id]) => (
+            <Layer key={id} id={id} type="symbol" layout={ROUTE_LABEL_LAYOUTS[id]} paint={ROUTE_LABEL_PAINT} />
+          ))}
+        </GeoJSONSource>
+      )}
+    </>
+  )
+})
+
+const RoutePointsLayer = React.memo(function RoutePointsLayer({
+  hasPoints, routePoints, wpPressable, showSelected, selectedIdx,
+}: {
+  hasPoints: boolean
+  routePoints: FeatureCollection
+  wpPressable: boolean
+  showSelected: boolean
+  selectedIdx: number
+}) {
+  const selectedFilter = useMemo(() => ['==', ['get', 'wpIndex'], selectedIdx], [selectedIdx])
+  if (!hasPoints) return null
+  return (
+    <GeoJSONSource id="route-pts-src" data={routePoints} onPress={wpPressable ? NOOP_PRESS : undefined}>
+      <Layer key="route-pts-casing" id="route-pts-casing" type="circle" paint={ROUTE_PTS_CASING_PAINT} />
+      <Layer key="route-pts-circle" id="route-pts-circle" type="circle" paint={ROUTE_PTS_CIRCLE_PAINT} />
+      {showSelected && (
+        <Layer key="route-end-selected" id="route-end-selected" type="circle" filter={selectedFilter as any} paint={ROUTE_END_SELECTED_PAINT} />
+      )}
+      <Layer key="route-pts-label" id="route-pts-label" type="symbol" layout={ROUTE_PTS_LABEL_LAYOUT} paint={ROUTE_PTS_LABEL_PAINT} />
+    </GeoJSONSource>
+  )
+})
+
+/** Landmark and obstacle symbols the map draws near the camera: lazy box query for symbolDeclutter (only called over the tight box around on-screen movable marks). */
+function makeSymbolBlockers(landmarks: PointSource | null | undefined, obstacles: PointSource | null | undefined,
+  showLandmarks: boolean, showObstacles: boolean, zoom: number): (box: readonly [number, number, number, number]) => Blocker[] {
+  return (box) => {
+    const out: Blocker[] = []
+    if (zoom >= 10 && showLandmarks) {
+      const r = NATIVE_RADII.landmark(zoom)
+      visitPlacesIn(landmarks, box, (lon, lat) => { out.push({ lon, lat, r }) })
+    }
+    if (zoom >= 11 && showObstacles) {
+      const r = NATIVE_RADII.obstacle(zoom)
+      visitPlacesIn(obstacles, box, (lon, lat) => { out.push({ lon, lat, r }) })
+    }
+    return out
+  }
 }
 
 /** A parsed collection, not a file URL (a downloaded country's data is a `file://` address the map source reads itself) and not missing. */
@@ -1547,23 +1759,40 @@ const hasDisplaced = (fc: GeoJSON.FeatureCollection): boolean => fc.features.som
 
 /** Computes where the base layer's VFR reporting points are drawn (moved beside landmark / obstacle symbols; mandatory ones never) and publishes it. Renders nothing.
  *  It needs the waypoints as data: while they are only a file address (a downloaded country) the map draws them unmoved. */
-const WaypointDeclutter = React.memo(function WaypointDeclutter({ waypoints, landmarks, obstacles, showLandmarks, showObstacles }:
-  { waypoints?: GeoJSON.FeatureCollection | null; landmarks?: PointSource | null; obstacles?: PointSource | null; showLandmarks: boolean; showObstacles: boolean }) {
+const WaypointDeclutter = React.memo(function WaypointDeclutter({ waypoints, landmarks, obstacles, showLandmarks, showObstacles, showVfrWaypoints }:
+  { waypoints?: GeoJSON.FeatureCollection | null; landmarks?: PointSource | null; obstacles?: PointSource | null; showLandmarks: boolean; showObstacles: boolean; showVfrWaypoints: boolean }) {
   const cam = useCameraView()
   const { width, height } = useWindowDimensions()
   const last = React.useRef<GeoJSON.FeatureCollection | null>(null)
   // The store is shared and outlives this component (a new country mounts a new one): never leave another country's points in it.
   React.useEffect(() => () => { last.current = null; setDisplacedWaypoints(null) }, [waypoints])
   React.useEffect(() => {
-    const clear = () => { last.current = null; setDisplacedWaypoints(null) }
-    if (!isCollection(waypoints) || !cam) return clear()
-    const d = displaceWaypoints(waypoints, symbolBlockers(landmarks, obstacles, showLandmarks, showObstacles, cam), { ...cam, width, height }, NATIVE_RADII)
+    const clear = () => {
+      if (last.current !== null) { last.current = null; setDisplacedWaypoints(null) }
+    }
+    if (!showVfrWaypoints || !isCollection(waypoints) || !cam || cam.zoom < 8) return clear()
+    const d = displaceWaypoints(waypoints, makeSymbolBlockers(landmarks, obstacles, showLandmarks, showObstacles, cam.zoom), { ...cam, width, height }, NATIVE_RADII)
     if (!hasDisplaced(d)) return clear()
     if (last.current && sameDisplacement(last.current, d)) return
     last.current = d
     setDisplacedWaypoints(d)
-  }, [waypoints, cam, width, height, landmarks, obstacles, showLandmarks, showObstacles])
+  }, [waypoints, cam, width, height, landmarks, obstacles, showLandmarks, showObstacles, showVfrWaypoints])
   return null
+})
+
+const AerodromeDetailsSource = React.memo(function AerodromeDetailsSource({ data, showCircuits, showHoldings, showWaypoints, focus, relevant }:
+  { data: GeoJSON.FeatureCollection; showCircuits: boolean; showHoldings: boolean; showWaypoints: boolean
+    focus: ReturnType<typeof focusWithCircuits>; relevant: readonly string[] }) {
+  const on = useMemo(() => ({ circuits: showCircuits, holdings: showHoldings, reportingPoints: showWaypoints, details: true }), [showCircuits, showHoldings, showWaypoints])
+  const layerProps = useMemo(() => DETAIL_LAYERS_STATIC.map(l => ({
+    id: l.id, type: l.type, minzoom: l.minzoom, filter: layerFilter(l, focus, relevant),
+    layout: { ...(l.layout ?? {}), visibility: on[l.group] ? 'visible' : 'none' }, paint: l.paint,
+  }) as unknown as React.ComponentProps<typeof Layer>), [focus, relevant, on])
+  return (
+    <GeoJSONSource id="aerodrome-details" onPress={NOOP_PRESS} data={data} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+      {layerProps.map(props => <Layer key={props.id} {...props} />)}
+    </GeoJSONSource>
+  )
 })
 
 const AerodromeDetailsLayers = React.memo(function AerodromeDetailsLayers({ data, showCircuits, showHoldings, showWaypoints, landmarks, obstacles, showLandmarks, showObstacles, waypoints }:
@@ -1575,24 +1804,36 @@ const AerodromeDetailsLayers = React.memo(function AerodromeDetailsLayers({ data
   const relevant = useRelevantAerodromes()
   const cam = useCameraView()
   const { width, height } = useWindowDimensions()
-  const on = { circuits: showCircuits, holdings: showHoldings, reportingPoints: showWaypoints, details: true }
-  // The reporting points moved clear of the landmark and obstacle symbols for this camera (labels find room by themselves)
+  const lastRef = React.useRef<GeoJSON.FeatureCollection>(data)
+  const lastDataRef = React.useRef<GeoJSON.FeatureCollection>(data)
+  // The reporting points moved clear of the landmark and obstacle symbols for this camera (labels find room by themselves).
+  // Kept stable via sameDisplacement so camera moves that don't actually shift a drawn club point never re-serialize the source.
   const shown = React.useMemo(() => {
-    if (!cam || !showWaypoints) return data
-    // club points keep clear of landmarks, obstacles and every base waypoint (a mandatory reporting point is never moved: they move away from it)
-    return displaceReportingPoints(data, [...symbolBlockers(landmarks, obstacles, showLandmarks, showObstacles, cam), ...waypointBlockers(isCollection(waypoints) ? waypoints : null, cam.zoom, NATIVE_RADII)],
-      { ...cam, width, height }, f => isDrawnClubPoint(f, relevant), NATIVE_RADII)
+    const sameBaseData = lastDataRef.current === data
+    lastDataRef.current = data
+    if (!cam || !showWaypoints || cam.zoom < DETAILS_MIN_ZOOM) { lastRef.current = data; return data }
+    const blockersFor = (box: readonly [number, number, number, number]): Blocker[] => {
+      const [minLon, minLat, maxLon, maxLat] = box
+      const out = makeSymbolBlockers(landmarks, obstacles, showLandmarks, showObstacles, cam.zoom)(box)
+      if (isCollection(waypoints)) {
+        const r = NATIVE_RADII.reporting(cam.zoom)
+        for (const f of waypoints.features) {
+          if (f.geometry?.type !== 'Point') continue
+          const [lon, lat] = f.geometry.coordinates as [number, number]
+          if (lon >= minLon && lon <= maxLon && lat >= minLat && lat <= maxLat) out.push({ lon, lat, r })
+        }
+      }
+      return out
+    }
+    const next = displaceReportingPoints(data, blockersFor, { ...cam, width, height }, f => isDrawnClubPoint(f, relevant), NATIVE_RADII)
+    const nextDisplaced = hasDisplaced(next)
+    if (!nextDisplaced && (sameBaseData || !hasDisplaced(lastRef.current))) { lastRef.current = data; return data }
+    if (sameBaseData && nextDisplaced && hasDisplaced(lastRef.current) && sameDisplacement(lastRef.current, next)) return lastRef.current
+    lastRef.current = next
+    return next
   }, [data, cam, width, height, landmarks, obstacles, showLandmarks, showObstacles, showWaypoints, waypoints, relevant])
   return (
-    <GeoJSONSource id="aerodrome-details" onPress={() => {}} data={shown} maxzoom={AVIATION_SOURCE_MAXZOOM}>
-      {DETAIL_LAYERS_STATIC.map(l => {
-        const props = {
-          id: l.id, type: l.type, minzoom: l.minzoom, filter: layerFilter(l, focus, relevant),
-          layout: { ...(l.layout ?? {}), visibility: on[l.group] ? 'visible' : 'none' }, paint: l.paint,
-        } as unknown as React.ComponentProps<typeof Layer>
-        return <Layer key={l.id} {...props} />
-      })}
-    </GeoJSONSource>
+    <AerodromeDetailsSource data={shown} showCircuits={showCircuits} showHoldings={showHoldings} showWaypoints={showWaypoints} focus={focus} relevant={relevant} />
   )
 })
 
@@ -1616,6 +1857,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   countryArchives,
   hillshadeMounted,
   landmarksData,
+  landmarksMounted,
   landuseMounted,
   navaidsData,
   notamHintFilter,
@@ -1638,6 +1880,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   showHillshade,
   showLandmarks,
   showSummits,
+  summitsMounted,
   metricHeights,
   showLanduse,
   hiddenBaseLayers,
@@ -1660,24 +1903,8 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   const relevantForLabels = useRelevantAerodromes()
   const landmarkNamesTaken = React.useMemo(
     () => landmarkNamesTakenByPoints(detailsData, relevantForLabels, !!showVfrWaypoints), [detailsData, relevantForLabels, showVfrWaypoints])
-  const ceilingFilter = ['<=', ['get', 'lower_ft'], airspaceCeilingFt]
   // the official runways a person corrected in the review are not drawn (the corrected one is, from the details)
   const replacedRw = React.useMemo(() => replacedRunwayKeys(detailsData), [detailsData])
-
-  // Per-class filters combined with ceiling
-  const mkFilter = (classExpr: unknown[]) => ['all', ceilingFilter, classExpr] as unknown[]
-  const isDanger         = DANGER_FILTER
-  const filterZones      = mkFilter(['in', ['get', 'type'], ['literal', [...ZONE_TYPES]]])
-  const filterRestricted = mkFilter(RESTRICTED_FILTER)   // R, TRA, TSA and danger areas
-  const filterRed        = mkFilter(['any', ['==', ['get', 'class'], 'R'], isDanger])
-  const filterActivity   = mkFilter(['in', ['get', 'class'], ['literal', ['GLDR', 'MODEL', 'PARA', 'NRA', 'LFA']]])
-
-  // One static-colour layer set per airspace sub-class. iOS aborts at style
-  // load when a colour property carries a data-driven expression on a GeoJSON
-  // layer (uncaught exception in MLRNStyle set*Color), so colours are never
-  // computed from feature properties here; the filter picks the sub-class.
-  const subClass = (f: unknown[], c: string) => ['all', f, ['==', ['get', 'class'], c]]
-  type AsParams = { inset: { w: number; off: number; op: number }; bdr: { w: number; dash?: number[] }; label: { size: number; field: unknown } }
   // Basemap, relief, contours and the water cover are mounted only for the countries near the view / route / position
   // (mountedCountries, capped by device memory in MapScreen).
   // Not at all while zoomed out to an overview (groundSourcesWanted): the overview archive draws the map there.
@@ -1809,73 +2036,83 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
       layout: { visibility: showObstacles ? 'visible' : 'none', ...BADGE.text.layout }, paint: BADGE.text.paint,
     },
   ]), [showObstacles, distanceUnit, hazard])
-  const AS_PARAMS: Record<'ctr' | 'tma' | 'g' | 'r' | 'dng' | 'act', AsParams> = {
-    ctr: { inset: { w: 6, off: 3,   op: 0.22 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
-    tma: { inset: { w: 10, off: 5,  op: 0.28 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
-    g:   { inset: { w: 0, off: 0,   op: 0 },    bdr: { w: 1.0, dash: [2, 2] }, label: { size: 9,  field: AIRSPACE_ZONE_LABEL_TEXT_FIELD } },
-    r:   { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8 },               label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
-    dng: { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
-    act: { inset: { w: 5, off: 2.5, op: 0.16 }, bdr: { w: 1.0, dash: [3, 2] }, label: { size: 9,  field: AIRSPACE_LABEL_TEXT_FIELD } },
-  }
-  // Controlled airspace (ICAO classes A-F, plus one 'unknown class' set for areas whose
-  // source had no class: class = type, CTR/TMA/CTA) x kind (CTR / TMA+CTA): one
-  // static-colour layer set each. Class G is never drawn; RMZ/ATZ/TMZ have the 'g'
-  // zone variant, danger areas the red restricted variants.
-  // TMA/CTA first, CTR last: later layers draw on top, and CTR edges often share
-  // a boundary with TMA/CTA limits, so the magenta CTR border must not be buried.
-  const controlledVariants = (['tma', 'ctr'] as const).flatMap((kind) =>
-    [...CONTROLLED_CLASSES, 'unknown' as const].map((cls) => {
-      const kindType = kind === 'ctr' ? 'CTR' : 'TMA'
-      const st = cls === 'unknown' ? controlledStyleUnknown(kindType) : controlledStyle(cls, kindType)
-      return {
-        k: `${cls.toLowerCase()}-${kind}`,
-        f: ['all', mkFilter(cls === 'unknown' ? CLASSLESS_CONTROLLED_FILTER : ['==', ['get', 'class'], cls]), controlledKindFilter(kind)] as unknown[],
-        col: st.border, fill: st.mapFill, kind, band: st.band, width: st.width,
-        show: kind === 'ctr' ? showClassCtr : showClassCtma,
-        p: AS_PARAMS[kind],
-      }
-    }))
-  const asVariants: { k: string; f: unknown[]; col: string; fill?: string; kind?: 'ctr' | 'tma'; band?: number; width?: number; show: boolean; p: AsParams }[] = [
-    ...controlledVariants,
-    { k: 'g', f: filterZones, col: AC.gBorder, fill: 'rgba(120, 120, 120, 0.01)', show: showClassG, p: AS_PARAMS.g },
-    { k: 'r',     f: subClass(filterRestricted, 'R'),                   col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.r },
-    { k: 'dng',   f: mkFilter(isDanger),                                col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.dng },
-    { k: 'tra',   f: subClass(filterRestricted, 'TRA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
-    // TSA (temporary segregated area): drawn exactly like a TRA, under the same switch; its label adds "TSA"
-    { k: 'tsa',   f: subClass(filterRestricted, 'TSA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
-    { k: 'gldr',  f: subClass(filterActivity, 'GLDR'),                  col: AC.gldrBorder,  show: showGlider,     p: AS_PARAMS.act },
-    { k: 'para',  f: subClass(filterActivity, 'PARA'),                  col: AC.paraBorder,  show: showPara !== false, p: AS_PARAMS.act },
-    { k: 'model', f: subClass(filterActivity, 'MODEL'),                 col: AC.modelBorder, show: showModel,      p: AS_PARAMS.act },
-    { k: 'nra',   f: subClass(filterActivity, 'NRA'),                   col: AC.nraBorder,   show: !!showNra,      p: AS_PARAMS.act },
-    { k: 'lfa',   f: subClass(filterActivity, 'LFA'),                   col: AC.lfaBorder,   show: !!showLfa,      p: AS_PARAMS.act },
-  ]
-
-  // The airspace layers, drawn from the GeoJSON source and (when available) the display tiles: see the sources below.
-  const L = (p: NativeLayer) => nativeLayers([p])[0]!
-  const polygon = (f: unknown[]) => ['all', f, ['==', ['geometry-type'], 'Polygon']]
-  const airspaceLayers: LayerProps[] = [
-    // Static per-class fill colours: no data-driven colour expression on a GeoJSON fill layer. An expression-valued
-    // fill-color aborted the app on iOS at style load (uncaught exception in MLRNStyle setFillColor).
-    ...asVariants.filter(v => v.fill).map(v => L({ id: `as-fill-${v.k}`, type: 'fill', filter: v.f, paint: { 'fill-color': v.fill, 'fill-opacity': v.kind === 'ctr' ? ['interpolate', ['linear'], ['zoom'], 10, 1, 12, 0.15] : 1 }, layout: { visibility: v.show ? 'visible' : 'none' } })),
-    L({ id: 'as-fill-r', type: 'fill', filter: filterRed, paint: { 'fill-color': AC.rMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-tra', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TRA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-tsa', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TSA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-gldr', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'GLDR']], paint: { 'fill-color': AC.gldrFill, 'fill-opacity': 1 }, layout: { visibility: showGlider ? 'visible' : 'none' } }),
-    // the parachute symbol at the middle of each drop zone (PARA_ZONE_SYMBOL_LAYER), under the same switch
-    L({ ...PARA_ZONE_SYMBOL_LAYER, layout: { ...PARA_ZONE_SYMBOL_LAYER.layout, visibility: showPara !== false ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-para', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'PARA']], paint: { 'fill-color': AC.paraFill, 'fill-opacity': 1 }, layout: { visibility: showPara !== false ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-model', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'MODEL']], paint: { 'fill-color': AC.modelFill, 'fill-opacity': 1 }, layout: { visibility: showModel ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-nra', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'NRA']], paint: { 'fill-color': AC.nraFill, 'fill-opacity': 1 }, layout: { visibility: showNra ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-lfa', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'LFA']], paint: { 'fill-color': AC.lfaFill, 'fill-opacity': 1 }, layout: { visibility: showLfa ? 'visible' : 'none' } }),
-    // Inset shading bands -- wide translucent line offset INTO the polygon interior via positive line-offset. Source
-    // geometry is Polygon, so MapLibre's polygon-aware line-offset inset/outset is winding-order independent (see
-    // AGENTS.md / docs/architecture.md for the style-spec citation). Shows which side of the boundary the airspace occupies.
-    ...asVariants.map(v => L({ id: `as-inset-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.inset.w, 'line-offset': v.p.inset.off, 'line-opacity': v.p.inset.op * (v.band ?? 1) } })),
-    ...asVariants.map(v => L({ id: `as-bdr-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.bdr.w * (v.width ?? 1), ...(v.p.bdr.dash ? { 'line-dasharray': v.p.bdr.dash } : {}) } })),
-    // On-map class + altitude-range labels along the boundary line (repeats around the perimeter). text-font is
-    // required -- MapLibre Native silently drops the whole layer without it.
-    ...asVariants.map(v => L({ id: `as-label-${v.k}`, type: 'symbol', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none', 'symbol-placement': 'line', 'text-offset': [0, 1], 'text-field': v.p.label.field, 'text-size': v.p.label.size, 'symbol-spacing': 200, 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': v.col, 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } })),
-  ]
+  const airspaceLayers = React.useMemo<LayerProps[]>(() => {
+    const cf = ['<=', ['get', 'lower_ft'], airspaceCeilingFt]
+    const mk = (classExpr: unknown[]) => ['all', cf, classExpr] as unknown[]
+    const isDanger = DANGER_FILTER
+    const fZones = mk(['in', ['get', 'type'], ['literal', [...ZONE_TYPES]]])
+    const fRestricted = mk(RESTRICTED_FILTER)   // R, TRA, TSA and danger areas
+    const fRed = mk(['any', ['==', ['get', 'class'], 'R'], isDanger])
+    const fActivity = mk(['in', ['get', 'class'], ['literal', ['GLDR', 'MODEL', 'PARA', 'NRA', 'LFA']]])
+    const sub = (f: unknown[], c: string) => ['all', f, ['==', ['get', 'class'], c]]
+    type AsParams = { inset: { w: number; off: number; op: number }; bdr: { w: number; dash?: number[] }; label: { size: number; field: unknown } }
+    const AS_PARAMS: Record<'ctr' | 'tma' | 'g' | 'r' | 'dng' | 'act', AsParams> = {
+      ctr: { inset: { w: 6, off: 3,   op: 0.22 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
+      tma: { inset: { w: 10, off: 5,  op: 0.28 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
+      g:   { inset: { w: 0, off: 0,   op: 0 },    bdr: { w: 1.0, dash: [2, 2] }, label: { size: 9,  field: AIRSPACE_ZONE_LABEL_TEXT_FIELD } },
+      r:   { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8 },               label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
+      dng: { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
+      act: { inset: { w: 5, off: 2.5, op: 0.16 }, bdr: { w: 1.0, dash: [3, 2] }, label: { size: 9,  field: AIRSPACE_LABEL_TEXT_FIELD } },
+    }
+    // Controlled airspace (ICAO classes A-F, plus one 'unknown class' set for areas whose
+    // source had no class: class = type, CTR/TMA/CTA) x kind (CTR / TMA+CTA): one
+    // static-colour layer set each. Class G is never drawn; RMZ/ATZ/TMZ have the 'g'
+    // zone variant, danger areas the red restricted variants.
+    // TMA/CTA first, CTR last: later layers draw on top, and CTR edges often share
+    // a boundary with TMA/CTA limits, so the magenta CTR border must not be buried.
+    const controlledVariants = (['tma', 'ctr'] as const).flatMap((kind) =>
+      [...CONTROLLED_CLASSES, 'unknown' as const].map((cls) => {
+        const kindType = kind === 'ctr' ? 'CTR' : 'TMA'
+        const st = cls === 'unknown' ? controlledStyleUnknown(kindType) : controlledStyle(cls, kindType)
+        return {
+          k: `${cls.toLowerCase()}-${kind}`,
+          f: ['all', mk(cls === 'unknown' ? CLASSLESS_CONTROLLED_FILTER : ['==', ['get', 'class'], cls]), controlledKindFilter(kind)] as unknown[],
+          col: st.border, fill: st.mapFill, kind, band: st.band, width: st.width,
+          show: kind === 'ctr' ? showClassCtr : showClassCtma,
+          p: AS_PARAMS[kind],
+        }
+      }))
+    const asVariants: { k: string; f: unknown[]; col: string; fill?: string; kind?: 'ctr' | 'tma'; band?: number; width?: number; show: boolean; p: AsParams }[] = [
+      ...controlledVariants,
+      { k: 'g', f: fZones, col: AC.gBorder, fill: 'rgba(120, 120, 120, 0.01)', show: showClassG, p: AS_PARAMS.g },
+      { k: 'r',     f: sub(fRestricted, 'R'),                   col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.r },
+      { k: 'dng',   f: mk(isDanger),                            col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.dng },
+      { k: 'tra',   f: sub(fRestricted, 'TRA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
+      // TSA (temporary segregated area): drawn exactly like a TRA, under the same switch; its label adds "TSA"
+      { k: 'tsa',   f: sub(fRestricted, 'TSA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
+      { k: 'gldr',  f: sub(fActivity, 'GLDR'),                  col: AC.gldrBorder,  show: showGlider,     p: AS_PARAMS.act },
+      { k: 'para',  f: sub(fActivity, 'PARA'),                  col: AC.paraBorder,  show: showPara !== false, p: AS_PARAMS.act },
+      { k: 'model', f: sub(fActivity, 'MODEL'),                 col: AC.modelBorder, show: showModel,      p: AS_PARAMS.act },
+      { k: 'nra',   f: sub(fActivity, 'NRA'),                   col: AC.nraBorder,   show: !!showNra,      p: AS_PARAMS.act },
+      { k: 'lfa',   f: sub(fActivity, 'LFA'),                   col: AC.lfaBorder,   show: !!showLfa,      p: AS_PARAMS.act },
+    ]
+    const L = (p: NativeLayer) => nativeLayers([p])[0]!
+    const polygon = (f: unknown[]) => ['all', f, ['==', ['geometry-type'], 'Polygon']]
+    return [
+      // Static per-class fill colours: no data-driven colour expression on a GeoJSON fill layer. An expression-valued
+      // fill-color aborted the app on iOS at style load (uncaught exception in MLRNStyle setFillColor).
+      ...asVariants.filter(v => v.fill).map(v => L({ id: `as-fill-${v.k}`, type: 'fill', filter: v.f, paint: { 'fill-color': v.fill, 'fill-opacity': v.kind === 'ctr' ? ['interpolate', ['linear'], ['zoom'], 10, 1, 12, 0.15] : 1 }, layout: { visibility: v.show ? 'visible' : 'none' } })),
+      L({ id: 'as-fill-r', type: 'fill', filter: fRed, paint: { 'fill-color': AC.rMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-tra', type: 'fill', filter: ['all', fRestricted, ['==', ['get', 'class'], 'TRA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-tsa', type: 'fill', filter: ['all', fRestricted, ['==', ['get', 'class'], 'TSA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-gldr', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'GLDR']], paint: { 'fill-color': AC.gldrFill, 'fill-opacity': 1 }, layout: { visibility: showGlider ? 'visible' : 'none' } }),
+      // the parachute symbol at the middle of each drop zone (PARA_ZONE_SYMBOL_LAYER), under the same switch
+      L({ ...PARA_ZONE_SYMBOL_LAYER, layout: { ...PARA_ZONE_SYMBOL_LAYER.layout, visibility: showPara !== false ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-para', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'PARA']], paint: { 'fill-color': AC.paraFill, 'fill-opacity': 1 }, layout: { visibility: showPara !== false ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-model', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'MODEL']], paint: { 'fill-color': AC.modelFill, 'fill-opacity': 1 }, layout: { visibility: showModel ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-nra', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'NRA']], paint: { 'fill-color': AC.nraFill, 'fill-opacity': 1 }, layout: { visibility: showNra ? 'visible' : 'none' } }),
+      L({ id: 'as-fill-lfa', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'LFA']], paint: { 'fill-color': AC.lfaFill, 'fill-opacity': 1 }, layout: { visibility: showLfa ? 'visible' : 'none' } }),
+      // Inset shading bands -- wide translucent line offset INTO the polygon interior via positive line-offset. Source
+      // geometry is Polygon, so MapLibre's polygon-aware line-offset inset/outset is winding-order independent (see
+      // AGENTS.md / docs/architecture.md for the style-spec citation). Shows which side of the boundary the airspace occupies.
+      // Skip zero-width/zero-opacity variants (e.g. class G zones) so no invisible layers are added to the style.
+      ...asVariants.filter(v => v.p.inset.w > 0 && v.p.inset.op > 0).map(v => L({ id: `as-inset-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.inset.w, 'line-offset': v.p.inset.off, 'line-opacity': v.p.inset.op * (v.band ?? 1) } })),
+      ...asVariants.map(v => L({ id: `as-bdr-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.bdr.w * (v.width ?? 1), ...(v.p.bdr.dash ? { 'line-dasharray': v.p.bdr.dash } : {}) } })),
+      // On-map class + altitude-range labels along the boundary line (repeats around the perimeter). text-font is
+      // required -- MapLibre Native silently drops the whole layer without it.
+      ...asVariants.map(v => L({ id: `as-label-${v.k}`, type: 'symbol', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none', 'symbol-placement': 'line', 'text-offset': [0, 1], 'text-field': v.p.label.field, 'text-size': v.p.label.size, 'symbol-spacing': 200, 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': v.col, 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } })),
+    ]
+  }, [airspaceCeilingFt, showClassCtr, showClassCtma, showClassG, showRestricted, showGlider, showPara, showModel, showNra, showLfa])
 
   return (
     <>
@@ -1889,11 +2126,11 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
           .map(({ cc, basemap, basemapMaxzoom, basemapRemote, basemapAboveFrom }) => (
           <React.Fragment key={`basemap@${cc}`}>
             <VectorSource key={`${basemapSourceId(cc)}|${basemap}`} id={basemapSourceId(cc)} url={basemap} maxzoom={basemapMaxzoom} attribution={BASEMAP_ATTRIBUTION}>
-              {countryStack(cc).map(spec => <StackLayer key={spec.id} spec={spec} hidden={hiddenBaseLayers} />)}
+              {countryStack(cc).map(spec => <StackLayer key={spec.id} spec={spec} off={hiddenBaseLayers.size > 0 && hiddenBaseLayers.has(stackBaseId(spec.id))} />)}
             </VectorSource>
             {basemapAboveFrom != null && (
               <VectorSource key={`${basemapAboveSourceId(cc)}|${basemapRemote}`} id={basemapAboveSourceId(cc)} url={basemapRemote} maxzoom={12} attribution={BASEMAP_ATTRIBUTION}>
-                {countryAboveStack(cc, basemapAboveFrom).map(spec => <StackLayer key={spec.id} spec={spec} hidden={hiddenBaseLayers} />)}
+                {countryAboveStack(cc, basemapAboveFrom).map(spec => <StackLayer key={spec.id} spec={spec} off={hiddenBaseLayers.size > 0 && hiddenBaseLayers.has(stackBaseId(spec.id))} />)}
               </VectorSource>
             )}
           </React.Fragment>
@@ -2151,7 +2388,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         <GeoJSONSource id="summits" data={EMPTY_FC}>
           {summitMapLayers.map(p => <Layer key={p.id} {...p} />)}
         </GeoJSONSource>
-        <DisplayTileLayers kind="summits" countries={pointTileCountries} archives={archives} layers={summitMapLayers} />
+        {summitsMounted && <DisplayTileLayers kind="summits" countries={pointTileCountries} archives={archives} layers={summitMapLayers} />}
 
         {/* A georeferenced official chart (experimental): below the airspace so aviation data stays readable on top. */}
         <ChartOverlayLayer />
@@ -2161,7 +2398,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
             MapLibre Native throws 'id cannot be changed' when same id is removed then re-added. */}
         {/* The countries without display tiles from the GeoJSON (its layers also anchor the tile layers' order), the
             others from their tiles. */}
-        <GeoJSONSource id="ofm-airspace" onPress={() => {}} data={airspaceData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="ofm-airspace" onPress={NOOP_PRESS} data={airspaceData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
           {airspaceLayers.map(p => <Layer key={p.id} {...p} />)}
         </GeoJSONSource>
         <DisplayTileLayers kind="airspace" countries={pointTileCountries} archives={archives} layers={airspaceLayers} extraFilter={airspaceDedupe} />
@@ -2216,18 +2453,18 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
 
         {/* Landmarks sit below the details, aerodromes, navaids and reporting points: a church that is also a reporting point must not cover its triangle. */}
         {/* ── OSM Landmarks ─────────────────────────────────── */}
-        <GeoJSONSource id="osm-landmarks" onPress={() => {}} data={landmarksData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="osm-landmarks" onPress={NOOP_PRESS} data={landmarksData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
           {landmarkLayers.map(p => <Layer key={p.id} {...p} />)}
         </GeoJSONSource>
-        <DisplayTileLayers kind="landmarks" countries={pointTileCountries} archives={archives} layers={landmarkLayers} />
+        {landmarksMounted && <DisplayTileLayers kind="landmarks" countries={pointTileCountries} archives={archives} layers={landmarkLayers} />}
 
         {/* ── Aerodrome details (experimental): areas, circuits, holding orbits ── */}
         {detailsData && <AerodromeDetailsLayers data={detailsData} showCircuits={showCircuits} showHoldings={showHoldings} showWaypoints={showVfrWaypoints}
           landmarks={landmarkPoints} obstacles={obstaclePoints} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} waypoints={waypointsData} />}
-        <WaypointDeclutter waypoints={waypointsData} landmarks={landmarkPoints} obstacles={obstaclePoints} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} />
+        <WaypointDeclutter waypoints={waypointsData} landmarks={landmarkPoints} obstacles={obstaclePoints} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} showVfrWaypoints={!!showVfrWaypoints} />
 
         {/* ── Aerodromes ───────────────────────────────────── */}
-        <GeoJSONSource id="ofm-aerodromes" onPress={() => {}} data={aerodromesSource} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="ofm-aerodromes" onPress={NOOP_PRESS} data={aerodromesSource} maxzoom={AVIATION_SOURCE_MAXZOOM}>
             {/* Towered-airport ATC status ring -- mirrors web map-style.ts
                 aerodromes-atc-ring. Filtered to towered===true only; color
                 driven by atcRingMatchExpr state (60s-interval recompute, see
@@ -2340,7 +2577,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         </GeoJSONSource>
 
         {/* ── Navaids ──────────────────────────────────────── */}
-        <GeoJSONSource id="ofm-navaids" onPress={() => {}} data={navaidsData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="ofm-navaids" onPress={NOOP_PRESS} data={navaidsData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
             <Layer
               id="navaids-circle"
               layout={{
@@ -2373,7 +2610,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
           </GeoJSONSource>
 
         {/* ── Waypoints (MRP) ──────────────────────────────── */}
-        <GeoJSONSource id="ofm-waypoints" onPress={() => {}} data={displacedWaypoints ?? waypointsData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="ofm-waypoints" onPress={NOOP_PRESS} data={displacedWaypoints ?? waypointsData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
             <Layer
               id="waypoints-mrp-circle"
               layout={{
@@ -2471,7 +2708,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
           </GeoJSONSource>
 
         {/* ── Obstacles ────────────────────────────────────── */}
-        <GeoJSONSource id="openaip-obstacles" onPress={() => {}} data={obstaclesData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
+        <GeoJSONSource id="openaip-obstacles" onPress={NOOP_PRESS} data={obstaclesData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
             {obstacleLayers.map(p => <Layer key={p.id} {...p} />)}
           </GeoJSONSource>
         <DisplayTileLayers kind="obstacles" countries={pointTileCountries} archives={archives} layers={obstacleLayers} />
@@ -3079,6 +3316,10 @@ export const AviationMap = React.memo(function AviationMap({
     return () => { cancelled = true; clearInterval(poll) }
   }, [readyStage])
   const [landuseMounted,   setLanduseMounted]   = useState(false)
+  // Sticky-on mount gates for optional display-tile archives (landmarks / summits): wait for readyStage >= 1 so
+  // persisted off toggles from AsyncStorage settle first and header fetches don't race the initial basemap load.
+  const [landmarksMounted, setLandmarksMounted] = useState(false)
+  const [summitsMounted,   setSummitsMounted]   = useState(false)
   // Base ids of the basemap chart layers switched off (power lines, cableways), one stable Set per combination.
   const hiddenBaseLayers = React.useMemo(() => new Set<string>([
     ...(showPower ? [] : BASEMAP_TOGGLE_LAYERS.power),
@@ -3096,7 +3337,10 @@ export const AviationMap = React.memo(function AviationMap({
     setStyleLoaded(false)
     setReadyStage(0)
     setLanduseMounted(false); setHillshadeMounted(false); setContoursMounted(false)
+    setLandmarksMounted(false); setSummitsMounted(false)
   }
+  useEffect(() => { if (showLandmarks && readyStage >= 1) setLandmarksMounted(true) }, [showLandmarks, readyStage])
+  useEffect(() => { if (showSummits && readyStage >= 1) setSummitsMounted(true) }, [showSummits, readyStage])
   // These archives are always remote: never mount one before its URL is versioned (the map can be up earlier on a
   // downloaded basemap), since a mounted source keeps its URL.
   useEffect(() => { if (showLanduse && readyStage >= 1 && manifestReady) setLanduseMounted(true) }, [showLanduse, readyStage, manifestReady])
@@ -3163,7 +3407,6 @@ export const AviationMap = React.memo(function AviationMap({
         onAutoZoomPausedChange?.(true)
       }
       camStateRef.current = { lat: center[1], lng: center[0], zoom: zoom ?? 5, heading: bearing ?? 0 }
-      setCameraView({ lon: center[0], lat: center[1], zoom: zoom ?? 5, bearing: bearing ?? 0, pitch: (e.nativeEvent as { pitch?: number }).pitch ?? 0 })
       bearingStore?.set(bearing ?? 0)
       infoBarRef.current?.setCamera(center[1], zoom ?? 5)
       // Pilot took manual control of the map -- stop fighting the gesture
@@ -3180,6 +3423,14 @@ export const AviationMap = React.memo(function AviationMap({
       }
     }
   }, [onUserPan, onAutoZoomPausedChange])
+  // Declutter only runs once the camera settles (onRegionDidChange), never at 8 Hz mid-drag or mid-pinch.
+  const handleRegionDidChange = useCallback((e: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+    handleRegionChange(e)
+    const { center, zoom, bearing } = e.nativeEvent
+    if (center) {
+      setCameraView({ lon: center[0], lat: center[1], zoom: zoom ?? 5, bearing: bearing ?? 0, pitch: (e.nativeEvent as { pitch?: number }).pitch ?? 0 })
+    }
+  }, [handleRegionChange])
   // While the camera animates, the map reports every rendered frame (display
   // refresh rate, 60-90 Hz). Each report crossed into JS to update the scale pill
   // and compass, which kept the JS thread busy for no visible gain: handle at most
@@ -4404,7 +4655,7 @@ export const AviationMap = React.memo(function AviationMap({
         key={`${mapRetryKey}-${basemapMode}`}
         ref={mapRef}
         style={StyleSheet.absoluteFill}
-        onRegionDidChange={handleRegionChange}
+        onRegionDidChange={handleRegionDidChange}
         onRegionIsChanging={handleRegionChanging}
         mapStyle={basemapMode === 'satellite' ? SATELLITE_STYLE as any : getProtomapsStyle() as any}
         onPress={handleMapPress}
@@ -4459,6 +4710,7 @@ export const AviationMap = React.memo(function AviationMap({
           airspaceDedupe={airspaceDedupe}
           hillshadeMounted={hillshadeMounted}
           landmarksData={landmarksData}
+          landmarksMounted={landmarksMounted}
           landuseMounted={landuseMounted}
           navaidsData={navaidsData}
           notamHintFilter={notamHintFilter}
@@ -4481,6 +4733,7 @@ export const AviationMap = React.memo(function AviationMap({
           showHillshade={showHillshade}
           showLandmarks={showLandmarks}
           showSummits={showSummits}
+          summitsMounted={summitsMounted}
           metricHeights={metricHeights}
           showLanduse={showLanduse}
           hiddenBaseLayers={hiddenBaseLayers}
@@ -4503,79 +4756,9 @@ export const AviationMap = React.memo(function AviationMap({
         {profileCursorStore && <ProfileCursorLayer store={profileCursorStore} />}
         <NotamCoordinateLayer focus={notamCoordFocus} />
 
-                {/* ── Past flight log track (Logs segment "View") ──── */}
-        {pastTrack && pastTrack.length > 1 && (
-          <GeoJSONSource
-            id="past-track-src"
-            data={pastTrackGeoJson ?? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { kind: 'track' }, geometry: { type: 'LineString', coordinates: pastTrack } }] }}
-          >
-            <Layer
-              id="past-track-line"
-              type="line"
-              filter={['==', ['get', 'kind'], 'track']}
-              paint={{ 'line-color': FLOWN_COLOR, 'line-width': 3, 'line-opacity': 0.85 }}
-            />
-            <Layer
-              id="past-track-gap-line"
-              type="line"
-              filter={['==', ['get', 'kind'], 'gap']}
-              paint={{ 'line-color': FLOWN_GAP_COLOR, 'line-width': 3, 'line-opacity': 0.9, 'line-dasharray': [1.5, 2] }}
-            />
-          </GeoJSONSource>
-        )}
-
-                {/* ── Trajectory line + tick marks ──────────────── */}
-        {trajectoryFC.features.length > 0 && (
-          <GeoJSONSource id="trajectory-src" data={trajectoryFC}>
-            <Layer id="trajectory-line" type="line" filter={TRAJ_LINE_FILTER} paint={TRAJ_PAINT} />
-            <Layer id="trajectory-ticks" type="line" filter={TRAJ_TICK_FILTER} paint={TRAJ_PAINT} />
-          </GeoJSONSource>
-        )}
-
-        {/* Map Ruler — mirrors web's MapView.tsx ruler line + endpoint dots */}
-        {rulerPoints && rulerPoints.length >= 1 && (
-          <GeoJSONSource
-            id="ruler-pts-src"
-            data={{
-              type: 'FeatureCollection',
-              features: rulerPoints.map((p, i) => ({
-                type: 'Feature' as const,
-                geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
-                properties: { label: i === 0 ? 'A' : 'B' },
-              })),
-            }}
-          >
-            <Layer
-              id="ruler-pts-circle"
-              type="circle"
-              paint={{
-                'circle-radius': 6,
-                'circle-color': '#facc15',
-                'circle-stroke-width': 2,
-                'circle-stroke-color': '#000000',
-              }}
-            />
-          </GeoJSONSource>
-        )}
-        {rulerPoints && rulerPoints.length === 2 && (
-          <GeoJSONSource
-            id="ruler-line-src"
-            data={{
-              type: 'FeatureCollection',
-              features: [{
-                type: 'Feature',
-                geometry: { type: 'LineString', coordinates: rulerPoints.map((p) => [p.lng, p.lat]) },
-                properties: {},
-              }],
-            }}
-          >
-            <Layer
-              id="ruler-line"
-              type="line"
-              paint={{ 'line-color': '#facc15', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.9 }}
-            />
-          </GeoJSONSource>
-        )}
+        <PastTrackLayer pastTrack={pastTrack} pastTrackGeoJson={pastTrackGeoJson} />
+        <TrajectoryLayer data={trajectoryFC} />
+        <RulerLayers rulerPoints={rulerPoints} />
 
         {/* -- Traffic (ADS-B / OpenSky + FLARM / OGN) --------------------- */}
         {/* Two-layer design mirrors web's map-style.ts 'traffic-urgency-ring' +
@@ -4587,163 +4770,29 @@ export const AviationMap = React.memo(function AviationMap({
             of all being the same dot. */}
         {trafficStore && <TrafficLayer store={trafficStore} />}
 
-        {/* ── Planned Route ──────────────────────────────── */}
-        {waypoints.length >= 2 && (
-          <>
-          {/* Original legs being replaced, faded, while a point is dragged. */}
-          {ghostLegs && (
-            <GeoJSONSource id="route-ghost-src" data={ghostLegs}>
-              <Layer
-                id="route-ghost-line" type="line"
-                paint={{ 'line-color': theme.accentMagenta, 'line-width': ROUTE_LINE_WIDTH, 'line-dasharray': [6, 3], 'line-opacity': 0.3 }}
-              />
-            </GeoJSONSource>
-          )}
-          <GeoJSONSource id="route-legs-src" data={routeLegs} onPress={onLegTap ? () => {} : undefined}>
-            {/* Faint dark track under the dashes: keeps the route readable over
-                pale terrain and over magenta/purple airspace outlines. */}
-            <Layer
-              key="route-legs-casing" id="route-legs-casing" type="line"
-              paint={{ 'line-color': 'rgba(15,10,30,0.2)', 'line-width': ROUTE_CASING_WIDTH }}
-            />
-            <Layer
-              key="route-legs-line" id="route-legs-line" type="line"
-              paint={{ 'line-color': ['case', ['boolean', ['get', 'preview'], false], DRAG_ROUTE_COLOR, theme.accentMagenta], 'line-width': ROUTE_LINE_WIDTH, 'line-dasharray': [6, 3] }}
-            />
-            {/* In-flight unlocked leg: a wide glow under the dashes while
-                it can be dragged. */}
-            {unlockedLeg != null && (
-              <Layer
-                key="route-leg-unlocked" id="route-leg-unlocked" type="line"
-                filter={['==', ['get', 'legIndex'], unlockedLeg]}
-                paint={{ 'line-color': DRAG_ROUTE_COLOR, 'line-width': 12, 'line-opacity': 0.35 }}
-              />
-            )}
-            {(onLegTap || onLegPress) && (
-              <Layer
-                key="route-legs-hit" id="route-legs-hit" type="line"
-                paint={{ 'line-color': '#000000', 'line-opacity': 0.01, 'line-width': 22 }}
-              />
-            )}
-          </GeoJSONSource>
-          {/* Direction chevrons in their own source, fed from the route as
-              it is (not the drag preview) minus the legs being changed: the
-              chevrons on every other leg stay put while a point is dragged.
-              Re-feeding the preview on every move re-placed all of them, so
-              they jumped about along the whole route. */}
-          <GeoJSONSource id="route-chevrons-src" data={chevronLegs}>
-            {/* Direction chevrons along each leg. A text glyph placed along
-                the line needs no image asset; keep-upright off so the
-                chevron always points in the direction of flight. Skipped
-                automatically on legs too short for the spacing. */}
-            <Layer
-              key="route-legs-dir" id="route-legs-dir" type="symbol"
-              layout={{
-                'symbol-placement': 'line', 'symbol-spacing': ROUTE_CHEVRON_SPACING_PX,
-                'text-field': '>', 'text-size': 16, 'text-font': ['Noto Sans Medium'],
-                'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map', 'text-keep-upright': false,
-                // Give way to the leg labels (upper layer, placed first);
-                // never push anything else aside.
-                'text-allow-overlap': false, 'text-ignore-placement': true, 'text-padding': 2,
-              }}
-              paint={{ 'text-color': theme.accentMagenta, 'text-halo-color': theme.surfaceBase, 'text-halo-width': 1.5 }}
-            />
-          </GeoJSONSource>
-          </>
-        )}
-
-        {legLabelsFC && (
-          <GeoJSONSource id="route-leg-labels-src" data={legLabelsFC}>
-            {/* Three variants of the same label, richest on top: each is
-                placed along the leg only if it fits the leg's on-screen
-                length, and the collision rules hide the shorter ones under a
-                longer one that was placed. Same scheme on web. */}
-            {([['route-leg-labels-short', 'labelShort'], ['route-leg-labels-mid', 'labelMid'], ['route-leg-labels-full', 'labelFull']] as const).map(([id, prop]) => (
-              <Layer
-                key={id} id={id} type="symbol"
-                layout={{
-                  'symbol-placement': 'line-center',
-                  'text-field': ['get', prop], 'text-font': ['Noto Sans Medium'], 'text-size': 11,
-                  'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map',
-                  'text-offset': [0, -1.1],
-                  // Claims its space so the direction chevrons underneath hide.
-                  'text-allow-overlap': false, 'text-ignore-placement': false, 'text-padding': 2,
-                }}
-                paint={{ 'text-color': '#ffffff', 'text-halo-color': '#8b14b0', 'text-halo-width': 1.5 }}
-              />
-            ))}
-          </GeoJSONSource>
-        )}
+        <RouteLinesLayer
+          hasLegs={waypoints.length >= 2}
+          ghostLegs={ghostLegs}
+          routeLegs={routeLegs}
+          chevronLegs={chevronLegs}
+          legLabelsFC={legLabelsFC}
+          unlockedLeg={unlockedLeg}
+          legPressable={!!onLegTap}
+          legHasHit={!!(onLegTap || onLegPress)}
+        />
 
         {/* Live drag preview (legs to the would-be point, drop ring, snap name). */}
         <RouteDragPreviewLayer store={dragPreviewStore} waypoints={waypoints} />
 
-        {waypoints.length >= 1 && (
-          <GeoJSONSource id="route-pts-src" data={routePoints} onPress={onWaypointMove ? () => {} : undefined}>
-            <Layer
-              key="route-pts-casing" id="route-pts-casing" type="circle"
-              paint={{
-                'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 11, 0], 8, 11],
-                'circle-color': 'rgba(0,0,0,0)',
-                'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 1.5, 0], 8, 1.5],
-                'circle-stroke-color': 'rgba(15,10,30,0.7)',
-              }}
-            />
-            <Layer
-              key="route-pts-circle" id="route-pts-circle" type="circle"
-              // Hollow ring: a snapped point's own symbol (aerodrome, navaid,
-              // VRP) stays visible inside it; a free point shows just the
-              // ring. Same on web.
-              // Intermediate points vanish on an overview (below zoom 7); the
-              // start/end rings always show.
-              paint={{
-                'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 9, 0], 8, 9],
-                'circle-color': '#ffffff', 'circle-opacity': 0.15,
-                'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', ['get', 'endpoint'], 2.5, 0], 8, 2.5],
-                'circle-stroke-color': theme.accentMagenta,
-              }}
-            />
-            {/* The route is being extended from its last point. */}
-            {(extendingEnd || selectedPoint != null) && (
-              <Layer
-                key="route-end-selected" id="route-end-selected" type="circle"
-                filter={['==', ['get', 'wpIndex'], extendingEnd ? waypoints.length - 1 : (selectedPoint ?? -1)]}
-                paint={{ 'circle-radius': 15, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-width': 3, 'circle-stroke-color': DRAG_ROUTE_COLOR }}
-              />
-            )}
-            <Layer
-              key="route-pts-label" id="route-pts-label" type="symbol"
-              // Zoomed out, only the start/end names are drawn; from zoom 8 only
-              // free points (WP1...) get a label here: a snapped point (aerodrome,
-              // navaid, VRP) already carries its own label from zoom 8, so a
-              // second one would just duplicate it.
-              layout={{ 'text-field': ['step', ['zoom'], ['case', ['get', 'endpoint'], ['get', 'name'], ''], 8, ['case', ['get', 'snapped'], '', ['get', 'name']]], 'text-size': 11, 'text-offset': [0, -1.6], 'text-font': ['Noto Sans Medium'] }}
-              paint={{ 'text-color': theme.accentMagenta, 'text-halo-color': theme.surfaceBase, 'text-halo-width': 1.5 }}
-            />
-          </GeoJSONSource>
-        )}
+        <RoutePointsLayer
+          hasPoints={waypoints.length >= 1}
+          routePoints={routePoints}
+          wpPressable={!!onWaypointMove}
+          showSelected={extendingEnd || selectedPoint != null}
+          selectedIdx={extendingEnd ? waypoints.length - 1 : (selectedPoint ?? -1)}
+        />
 
-        {/* ── Flown trail (active flight log) ─────────────────────────
-            Above the route (flying on track would hide it under the route
-            line), below user waypoints, NOTAMs, traffic and the aircraft.
-            Same colours as a viewed log; recording gaps dashed. Always
-            mounted (empty when off): re-adding a removed source id is
-            fragile in MapLibre Native. */}
-        <GeoJSONSource id="live-trail-src" data={liveTrailFC ?? EMPTY_FC}>
-          <Layer
-            id="live-trail-line"
-            type="line"
-            filter={['==', ['get', 'kind'], 'track']}
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{ 'line-color': FLOWN_COLOR, 'line-width': 3, 'line-opacity': 0.85 }}
-          />
-          <Layer
-            id="live-trail-gap-line"
-            type="line"
-            filter={['==', ['get', 'kind'], 'gap']}
-            paint={{ 'line-color': FLOWN_GAP_COLOR, 'line-width': 3, 'line-opacity': 0.9, 'line-dasharray': [1.5, 2] }}
-          />
-        </GeoJSONSource>
+        <LiveTrailLayer liveTrailFC={liveTrailFC} />
 
         {/* Saved places, NOTAM areas / points, Daily Use Plan areas and the wind arrows: one memoized block
             (OverlaySources), so a position tick does not re-send their GeoJSON to the native map. */}

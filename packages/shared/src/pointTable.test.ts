@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Feature, FeatureCollection } from 'geojson'
 import { mergeFeatureCollections } from './countryData'
 import { buildObstructionPoints, obstructionBox, obstructionThreatDistNm } from './obstructionPoints'
-import { eachPlaceIn, mergePointTables, pointsIn, pointTableOf, type PointBox } from './pointTable'
+import { eachPlaceIn, mergePointTables, pointsIn, pointTableOf, visitPlacesIn, type PointBox } from './pointTable'
 import { buildVirtualRadarProfile, EMPTY_FEATURES } from './virtualRadarCalc'
 
 /** The same numbers every run. */
@@ -39,6 +39,9 @@ describe('a point table answers as the collection it was made of', () => {
       eachPlaceIn(merged, box, (x, y) => want.push([x, y]))
       eachPlaceIn(table, box, (x, y) => got.push([x, y]))
       expect(got).toEqual(want)
+      const visited: [number, number][] = []
+      visitPlacesIn(table, box, (x, y) => visited.push([x, y]))
+      expect(visited.sort((p, q) => p[0] - q[0] || p[1] - q[1])).toEqual([...want].sort((p, q) => p[0] - q[0] || p[1] - q[1]))
     }
   })
   it('alerts: every obstacle in reach, with the same key, tip and distance', () => {

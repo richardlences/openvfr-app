@@ -11,6 +11,8 @@ import type { Feature, FeatureCollection, GeoJsonProperties, Geometry, Point } f
 export interface View { lon: number; lat: number; zoom: number; bearing: number; width: number; height: number; pitch?: number }
 /** A symbol the map draws at a place: its centre and radius in screen pixels. */
 export interface Blocker { lon: number; lat: number; r: number }
+/** Either pre-collected blockers, or a callback queried only with the tight [minLon, minLat, maxLon, maxLat] box around on-screen movable marks. */
+export type BlockersInput = readonly Blocker[] | ((box: readonly [number, number, number, number]) => readonly Blocker[])
 
 const TILE = 512
 const RAD = Math.PI / 180
@@ -76,21 +78,66 @@ const STEPS = [1, 1.5, 2.1, 2.8]                                 // times the ga
  * Marks are placed in the order given (the first keeps its place), each also avoiding the marks placed before it.
  * `marks` and `blockers` are in screen pixels; -> offsets in pixels (dx, dy) per mark id, only for marks that moved.
  */
+function makeProjector(v: View) {
+  const s = TILE * 2 ** v.zoom
+  const [cx, cy] = world(v.lon, v.lat, v.zoom)
+  const t = -v.bearing * RAD, c = Math.cos(t), sn = Math.sin(t)
+  const hw = v.width / 2, hh = v.height / 2
+  return {
+    toScreen(lon: number, lat: number): [number, number] {
+      const sin = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * RAD)
+      const wx = (lon + 180) / 360 * s
+      const wy = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * s
+      const dx = wx - cx, dy = wy - cy
+      return [dx * c - dy * sn + hw, dx * sn + dy * c + hh]
+    },
+    toLonLat(x: number, y: number): [number, number] {
+      const dx = x - hw, dy = y - hh
+      // Inverse of toScreen's rotation by -bearing: rotate by +bearing (sin(+b) = -sn).
+      const wx = cx + dx * c + dy * sn
+      const wy = cy - dx * sn + dy * c
+      const lon = wx / s * 360 - 180
+      const n = Math.PI - 2 * Math.PI * wy / s
+      return [lon, Math.atan(Math.sinh(n)) / RAD]
+    },
+  }
+}
+
 export function placeMarks(marks: { id: string; x: number; y: number; r: number }[], blockers: { x: number; y: number; r: number }[],
   gap = 3): Map<string, [number, number]> {
   const out = new Map<string, [number, number]>()
   const taken: { x: number; y: number; r: number }[] = []
-  const free = (x: number, y: number, r: number) =>
-    !blockers.some(b => Math.hypot(b.x - x, b.y - y) < b.r + r + gap * 0.3) && !taken.some(b => Math.hypot(b.x - x, b.y - y) < b.r + r + gap * 0.3)
+  const minClear = gap * 0.3
+  const hitsAny = (list: { x: number; y: number; r: number }[], x: number, y: number, r: number) => {
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i]!
+      const limit = b.r + r + minClear
+      const dx = b.x - x, dy = b.y - y
+      if (dx * dx + dy * dy < limit * limit) return true
+    }
+    return false
+  }
+  const maxNearRadius = (list: { x: number; y: number; r: number }[], x: number, y: number, r: number, best: number) => {
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i]!
+      const limit = b.r + r + 40
+      const dx = b.x - x, dy = b.y - y
+      if (dx * dx + dy * dy < limit * limit && b.r > best) best = b.r
+    }
+    return best
+  }
   for (const m of marks) {
-    if (free(m.x, m.y, m.r)) { taken.push({ x: m.x, y: m.y, r: m.r }); continue }
-    const near = [...blockers, ...taken].filter(b => Math.hypot(b.x - m.x, b.y - m.y) < b.r + m.r + 40)
-    const clear = m.r + gap + Math.max(0, ...near.map(b => b.r))
+    if (!hitsAny(blockers, m.x, m.y, m.r) && !hitsAny(taken, m.x, m.y, m.r)) {
+      taken.push({ x: m.x, y: m.y, r: m.r })
+      continue
+    }
+    const maxR = maxNearRadius(taken, m.x, m.y, m.r, maxNearRadius(blockers, m.x, m.y, m.r, 0))
+    const clear = m.r + gap + maxR
     let put: [number, number] | null = null
     for (const k of STEPS) {
       for (const a of ANGLES) {
         const dx = Math.cos(a * RAD) * clear * k, dy = Math.sin(a * RAD) * clear * k
-        if (free(m.x + dx, m.y + dy, m.r)) { put = [dx, dy]; break }
+        if (!hitsAny(blockers, m.x + dx, m.y + dy, m.r) && !hitsAny(taken, m.x + dx, m.y + dy, m.r)) { put = [dx, dy]; break }
       }
       if (put) break
     }
@@ -120,23 +167,56 @@ const pointKey = (f: PointFeature): string => `${String(props(f)['aerodrome'] ??
  * `lon0`/`lat0` first, so calling it again on its own result for another view is safe. A pitched view (the projection is not flat) and a point outside the screen are left where
  * they are.
  */
-function displaceWhere(fc: FeatureCollection, movable: (f: Feature) => boolean, blockers: Blocker[], v: View, radii: Radii): FeatureCollection {
+function displaceWhere(fc: FeatureCollection, movable: (f: Feature) => boolean, blockers: BlockersInput, v: View, radii: Radii): FeatureCollection {
   if (!Array.isArray(fc?.features)) return fc            // not a collection (a file URL a map source reads itself, or no data): nothing to place
   const original = restore(fc)
   if ((v.pitch ?? 0) > 1) return original
+  const proj = makeProjector(v)
   const margin = 120
   const onScreen = (x: number, y: number) => x > -margin && y > -margin && x < v.width + margin && y < v.height + margin
   const rp = radii.reporting(v.zoom)
-  const fixed: Blocker[] = [...blockers]
+  const marks: { id: string; x: number; y: number; r: number }[] = []
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const f of original.features) {
+    if (!isPoint(f) || !movable(f)) continue
+    const [x, y] = proj.toScreen(f.geometry.coordinates[0], f.geometry.coordinates[1])
+    if (!onScreen(x, y)) continue
+    marks.push({ id: pointKey(f), x, y, r: rp })
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+  }
+  if (marks.length === 0) return original
+  marks.sort((a, b) => (a.id < b.id ? -1 : 1))
+  let provided: readonly Blocker[]
+  if (typeof blockers === 'function') {
+    const padPx = Math.max(120, rp * 4 + 80)
+    const c1 = proj.toLonLat(minX - padPx, minY - padPx)
+    const c2 = proj.toLonLat(maxX + padPx, minY - padPx)
+    const c3 = proj.toLonLat(maxX + padPx, maxY + padPx)
+    const c4 = proj.toLonLat(minX - padPx, maxY + padPx)
+    const minLon = Math.max(-180, Math.min(c1[0], c2[0], c3[0], c4[0]))
+    const maxLon = Math.min(180, Math.max(c1[0], c2[0], c3[0], c4[0]))
+    const minLat = Math.max(-85.0511, Math.min(c1[1], c2[1], c3[1], c4[1]))
+    const maxLat = Math.min(85.0511, Math.max(c1[1], c2[1], c3[1], c4[1]))
+    provided = blockers([minLon, minLat, maxLon, maxLat])
+  } else {
+    provided = blockers
+  }
+  const bs: { x: number; y: number; r: number }[] = []
+  for (let i = 0; i < provided.length; i++) {
+    const b = provided[i]!
+    const [x, y] = proj.toScreen(b.lon, b.lat)
+    if (onScreen(x, y)) bs.push({ x, y, r: b.r })
+  }
   for (const f of original.features) {
     // a base-layer waypoint that may not move (a mandatory reporting point, a holding point) is a fixed symbol; the club points and other layers' features are not waypoints
-    if (isPoint(f) && !movable(f) && isBaseWaypoint(f)) fixed.push({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], r: rp })
+    if (isPoint(f) && !movable(f) && isBaseWaypoint(f)) {
+      const [x, y] = proj.toScreen(f.geometry.coordinates[0], f.geometry.coordinates[1])
+      if (onScreen(x, y)) bs.push({ x, y, r: rp })
+    }
   }
-  const bs = fixed.map(b => { const [x, y] = toScreen(b.lon, b.lat, v); return { x, y, r: b.r } }).filter(b => onScreen(b.x, b.y))
-  const marks = original.features.filter((f): f is PointFeature => isPoint(f) && movable(f))
-    .map(f => { const [x, y] = toScreen(f.geometry.coordinates[0], f.geometry.coordinates[1], v); return { id: pointKey(f), x, y, r: rp } })
-    .filter(m => onScreen(m.x, m.y))
-    .sort((a, b) => (a.id < b.id ? -1 : 1))
   const moved = placeMarks(marks, bs)
   if (!moved.size) return original
   const by = new Map(marks.map(m => [m.id, m]))
@@ -146,7 +226,7 @@ function displaceWhere(fc: FeatureCollection, movable: (f: Feature) => boolean, 
       if (!isPoint(f) || !movable(f)) return f
       const m = by.get(pointKey(f)), d = m && moved.get(m.id)
       if (!m || !d) return f
-      const [lon, lat] = toLonLat(m.x + d[0], m.y + d[1], v)
+      const [lon, lat] = proj.toLonLat(m.x + d[0], m.y + d[1])
       return { ...f, geometry: { type: 'Point', coordinates: [lon, lat] },
         properties: { ...props(f), lon0: f.geometry.coordinates[0], lat0: f.geometry.coordinates[1], displaced: true } } as typeof f
     }),
@@ -154,14 +234,14 @@ function displaceWhere(fc: FeatureCollection, movable: (f: Feature) => boolean, 
 }
 
 /** Club reporting points (aerodrome details) moved clear of `blockers` (landmarks, obstacles, the base layer's waypoints: see `waypointBlockers`). */
-export function displaceReportingPoints(fc: FeatureCollection, blockers: Blocker[], v: View, drawn?: (f: Feature) => boolean, radii: Radii = WEB_RADII): FeatureCollection {
+export function displaceReportingPoints(fc: FeatureCollection, blockers: BlockersInput, v: View, drawn?: (f: Feature) => boolean, radii: Radii = WEB_RADII): FeatureCollection {
   // `drawn`: only the points the layer shows take part (the hidden points of a neighbouring aerodrome must not push the visible ones aside)
   return displaceWhere(fc, f => isClubPoint(f) && (drawn ? drawn(f) : true), blockers, v, radii)
 }
 
 /** The base waypoint layer: VFR reporting points (RP) moved clear of `blockers`; mandatory reporting points (MRP) and holding points stay exactly where they are and are
  *  blockers themselves. */
-export function displaceWaypoints(fc: FeatureCollection, blockers: Blocker[], v: View, radii: Radii = WEB_RADII): FeatureCollection {
+export function displaceWaypoints(fc: FeatureCollection, blockers: BlockersInput, v: View, radii: Radii = WEB_RADII): FeatureCollection {
   return displaceWhere(fc, isBaseVfrPoint, blockers, v, radii)
 }
 

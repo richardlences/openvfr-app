@@ -9,7 +9,7 @@ import { Layer as MapLibreLayer, type LayerProps } from '@maplibre/maplibre-reac
 import { nativeFilter } from '@open-vfr/shared/nativeFilter'
 import { noteFilterFix } from '../utils/filterFixes'
 
-export function Layer(props: LayerProps) {
+export const Layer = React.memo(function Layer(props: LayerProps) {
   const { id, filter } = props as LayerProps & { filter?: unknown }
   const safe = useMemo(() => nativeFilter(filter, (before, kind) => {
     if (kind !== 'cut') return   // the legacy theme filters are rewritten on every start: expected, not worth a report
@@ -17,4 +17,4 @@ export function Layer(props: LayerProps) {
     console.warn(`[map] filter of layer ${String(id)} cut back for iOS: ${JSON.stringify(before).slice(0, 300)}`)
   }), [filter, id])
   return <MapLibreLayer {...({ ...props, filter: safe } as LayerProps)} />
-}
+})

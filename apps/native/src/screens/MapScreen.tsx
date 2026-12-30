@@ -292,6 +292,7 @@ function notamItemRing(n: NotamItem): number[][] | undefined {
 }
 
 
+const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] }
 // Stable empty input for the ruler's useWeatherAlongRoute instance while the
 // ruler profile is hidden -- a fresh [] per render would re-run its effect.
 const NO_WAYPOINTS: RouteWaypoint[] = []
@@ -1053,31 +1054,30 @@ function MapScreenForCountry() {
   const notamAirspaceMatchesRef = React.useRef(notamAirspaceMatches)
   useEffect(() => { notamAirspaceMatchesRef.current = notamAirspaceMatches }, [notamAirspaceMatches])
   const notamFeatures = useMemo(
-    () => notamMapFeatures(mapNotams, matchedNotamIds, undefined, { ceilingFt: settings.airspaceCeilingFt }),
-    [mapNotams, matchedNotamIds, settings.airspaceCeilingFt],
+    () => (layers.notamCircles ? notamMapFeatures(mapNotams, matchedNotamIds, undefined, { ceilingFt: settings.airspaceCeilingFt }) : null),
+    [mapNotams, matchedNotamIds, settings.airspaceCeilingFt, layers.notamCircles],
   )
-  const emptyFC = { type: 'FeatureCollection' as const, features: [] }
   const notamCirclesFC = useMemo(
-    () => (layers.notamCircles ? { type: 'FeatureCollection' as const, features: notamFeatures.circles } : emptyFC),
-    [notamFeatures, layers.notamCircles])
+    () => (notamFeatures && notamFeatures.circles.length > 0 ? { type: 'FeatureCollection' as const, features: notamFeatures.circles } : EMPTY_FC),
+    [notamFeatures])
   const notamPointsFC = useMemo(
-    () => (layers.notamCircles ? { type: 'FeatureCollection' as const, features: notamFeatures.points } : emptyFC),
-    [notamFeatures, layers.notamCircles])
+    () => (notamFeatures && notamFeatures.points.length > 0 ? { type: 'FeatureCollection' as const, features: notamFeatures.points } : EMPTY_FC),
+    [notamFeatures])
   const notamObstaclesFC = useMemo(
-    () => (layers.notamCircles ? { type: 'FeatureCollection' as const, features: notamFeatures.obstacles } : emptyFC),
-    [notamFeatures, layers.notamCircles])
+    () => (notamFeatures && notamFeatures.obstacles.length > 0 ? { type: 'FeatureCollection' as const, features: notamFeatures.obstacles } : EMPTY_FC),
+    [notamFeatures])
   const notamPolygonsFC = useMemo(
-    () => (layers.notamCircles ? { type: 'FeatureCollection' as const, features: notamFeatures.polygons } : emptyFC),
-    [notamFeatures, layers.notamCircles])
+    () => (notamFeatures && notamFeatures.polygons.length > 0 ? { type: 'FeatureCollection' as const, features: notamFeatures.polygons } : EMPTY_FC),
+    [notamFeatures])
   const notamMatchedAirspaceFC = useMemo(
     () => (layers.notamCircles
       ? { type: 'FeatureCollection' as const, features: matchedAirspaceFeatures(notamAirspaceMatches) }
-      : emptyFC),
+      : EMPTY_FC),
     [notamAirspaceMatches, layers.notamCircles])
   // Restricted/danger areas the Daily Use Plan has active now (planned activity), see useDailyUsePlanAreas.ts.
   const dupActiveAreas = useDailyUsePlanAreas(layers.restricted)
   const dupActiveAirspaceFC = useMemo(
-    () => (layers.restricted ? { type: 'FeatureCollection' as const, features: dupActiveAreas } : emptyFC),
+    () => (layers.restricted && dupActiveAreas.length > 0 ? { type: 'FeatureCollection' as const, features: dupActiveAreas } : EMPTY_FC),
     [dupActiveAreas, layers.restricted])
 
   const [aerodromeFeature, setAerodromeFeature] = useState<AerodromeFeatureProps | null>(null)
