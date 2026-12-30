@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  parseChartsIndex, chartsForAerodrome, overlayGeometry, chartDocumentProxyUrl, chartDocumentHosts, findChart,
+  parseChartsIndex, chartsForAerodrome, overlayAccuracy, overlayGeometry, overlayPieces, chartDocumentProxyUrl, chartDocumentHosts, findChart,
 } from './chartsIndex'
 
 const corners = [[12.4, 57.0], [13.3, 57.0], [13.3, 56.4], [12.4, 56.4]]
@@ -90,6 +90,50 @@ describe('helpers', () => {
     const g = idx.aerodromes['XXTT']!.charts.find(c => c.id === 'a')!.georef!
     expect(overlayGeometry(g)).toEqual({ corners: cropCorners, crop })
     expect(overlayGeometry({ ...g, crop: undefined, crop_corners: undefined })).toEqual({ corners, crop: [0, 0, 1, 1] })
+  })
+
+  it('draws a chart with a grid in pieces that share their corners, any other as one', () => {
+    const g = idx.aerodromes['XXTT']!.charts.find(c => c.id === 'a')!.georef!
+    expect(overlayPieces(g)).toEqual([{ corners: cropCorners, part: [0, 0, 1, 1] }])
+    const grid = [0, 1, 2].map(j => [0, 1, 2].map(i => [12 + i / 10, 57 - j / 10] as [number, number]))
+    const p = overlayPieces({ ...g, grid })
+    expect(p).toHaveLength(4)
+    expect(p[0]).toEqual({ corners: [grid[0]![0], grid[0]![1], grid[1]![1], grid[1]![0]], part: [0, 0, 0.5, 0.5] })
+    expect(p[3]!.part).toEqual([0.5, 0.5, 1, 1])
+    expect(p[0]!.corners[2]).toEqual(p[3]!.corners[0])
+  })
+
+  it('draws fewer, larger pieces on a slow device, with the accuracy that has', () => {
+    const base = idx.aerodromes['XXTT']!.charts.find(c => c.id === 'a')!.georef!
+    const square = (n: number) => Array.from({ length: n + 1 }, (_, j) => Array.from({ length: n + 1 }, (_, i) => [12 + i / 10, 57 - j / 10] as [number, number]))
+    const g = { ...base, grid: square(6), accuracy_m: 1080, grid_accuracy_m: 254 }
+    expect(overlayPieces(g)).toHaveLength(36)
+    const p = overlayPieces(g, 3)
+    expect(p).toHaveLength(9)
+    expect(p[0]).toEqual({ corners: [g.grid[0]![0], g.grid[0]![2], g.grid[2]![2], g.grid[2]![0]], part: [0, 0, 1 / 3, 1 / 3] })
+    expect(overlayAccuracy(g)).toBe(254)
+    expect(overlayAccuracy(g, 3)).toBeGreaterThan(254)
+    expect(overlayAccuracy(g, 3)).toBeLessThan(500)
+    expect(overlayAccuracy(g, 1)).toBe(1080)
+    expect(overlayPieces({ ...g, grid: square(4) }, 3)).toHaveLength(4)
+    expect(overlayPieces({ ...g, grid: square(5) }, 3)).toHaveLength(1)
+    expect(overlayPieces(base, 3)).toHaveLength(1)
+    expect(overlayAccuracy(base, 3)).toBe(base.accuracy_m)
+  })
+
+  it('keeps a square grid and ignores a broken one', () => {
+    const parse = (grid: unknown) => {
+      const raw = sample()
+      const c = raw.aerodromes.XXTT.charts.find(x => (x as { id: string }).id === 'a') as unknown as { georef: Record<string, unknown> }
+      c.georef = { ...c.georef, grid, grid_accuracy_m: 200 }
+      return parseChartsIndex(raw)!.aerodromes['XXTT']!.charts.find(x => x.id === 'a')!.georef!
+    }
+    const ok = [[[12, 57], [13, 57]], [[12, 56], [13, 56]]]
+    expect(parse(ok)).toMatchObject({ grid: ok, grid_accuracy_m: 200 })
+    for (const bad of [[[[12, 57]]], [[[12, 57], [13, 57]], [[12, 56]]], [[[12, 57], [13, 57]], [[12, 56], [13, 'x']]], 'x']) {
+      expect(parse(bad).grid).toBeUndefined()
+      expect(parse(bad).grid_accuracy_m).toBeUndefined()
+    }
   })
 
   it('builds the pass-through URL from country and chart id, and the host list', () => {

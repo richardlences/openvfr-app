@@ -53,7 +53,7 @@ import {
   buildRunwayWindHighlight,
   type RunwayWindHighlightEnd,
 } from '@open-vfr/shared/runwayWind'
-import { AIRSPACE_COLORS as AC, CONTROLLED_CLASSES, ZONE_TYPES, controlledStyle, controlledStyleUnknown } from '@open-vfr/shared/airspaceColors'
+import { ACTIVE_AREA_FILL_OPACITY, AIRSPACE_COLORS as AC, CONTROLLED_CLASSES, DAILY_USE_PLAN_COLOR, NOTAM_COLOR, RESTRICTED_INSET, ZONE_TYPES, controlledStyle, controlledStyleUnknown } from '@open-vfr/shared/airspaceColors'
 import {
   AIRSPACE_LABEL_TEXT_FIELD as SHARED_AIRSPACE_LABEL_TEXT_FIELD, AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD as SHARED_RESTRICTED_LABEL_TEXT_FIELD,
   CLASSLESS_CONTROLLED_FILTER, DANGER_FILTER, RESTRICTED_FILTER, controlledKindFilter,
@@ -92,7 +92,8 @@ import { EUROPEAN_REGIONS } from '@open-vfr/shared/regions'
 import { buildTerrainColorExpr } from '@open-vfr/shared/terrainColor'
 import { terrainColorLiveAltFt } from '../utils/terrainColorAlt'
 import { useWindGrid } from '../hooks/useWindGrid'
-import { useTileData, useMapData } from '../hooks/useTileData'
+import { useSafetyPoints, useTileData, useMapData } from '../hooks/useTileData'
+import { eachPlaceIn, type PointSource } from '@open-vfr/shared/pointTable'
 import { useTileDataTick, createTileDerived, useTileDerived } from '../utils/tileDerived'
 import { parseAerodromeDetails, localAreaInfo, AREA_KINDS } from '@open-vfr/shared/aerodromeDetails'
 import { ChartOverlayLayer } from './ChartOverlay'
@@ -1126,9 +1127,9 @@ const NotamCoordinateLayer = React.memo(function NotamCoordinateLayer({ focus }:
       <Layer
         id="notam-coordinate-ring"
         type="circle"
-        paint={{ 'circle-radius': 14, 'circle-color': '#e64980', 'circle-opacity': 0.2, 'circle-stroke-width': 3, 'circle-stroke-color': '#e64980' }}
+        paint={{ 'circle-radius': 14, 'circle-color': NOTAM_COLOR, 'circle-opacity': 0.2, 'circle-stroke-width': 3, 'circle-stroke-color': NOTAM_COLOR }}
       />
-      <Layer id="notam-coordinate-dot" type="circle" paint={{ 'circle-radius': 3.5, 'circle-color': '#e64980' }} />
+      <Layer id="notam-coordinate-dot" type="circle" paint={{ 'circle-radius': 3.5, 'circle-color': NOTAM_COLOR }} />
     </GeoJSONSource>
   )
 })
@@ -1143,9 +1144,6 @@ function mapImages(build: () => MapImages): MapImages {
 /** Press handler of the pressable overlay sources: a source only reports its features in a map press when it has one. A
  *  module constant, not an inline arrow, so a re-render hands the source the same props. */
 const NOOP_PRESS = () => {}
-
-const NOTAM_COLOR = '#e64980'
-const DUP_COLOR = '#f08c00'
 
 /**
  * Saved places, regional NOTAM areas / points / obstacles, the NOTAM-matched charted areas, the Daily Use Plan areas and the
@@ -1201,7 +1199,7 @@ const OverlaySources = React.memo(function OverlaySources({
 
       {notamCirclesFC && notamCirclesFC.features.length > 0 && (
         <GeoJSONSource id="notam-circles-src" data={notamCirclesFC} onPress={NOOP_PRESS}>
-          <Layer id="notam-circles-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': 0.12 }} />
+          <Layer id="notam-circles-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notam }} />
           <Layer
             id="notam-circles-border" type="line"
             paint={{ 'line-color': NOTAM_COLOR, 'line-width': 1.5, 'line-dasharray': [3, 2], 'line-opacity': 0.8 }}
@@ -1211,20 +1209,20 @@ const OverlaySources = React.memo(function OverlaySources({
 
       {notamMatchedAirspaceFC && notamMatchedAirspaceFC.features.length > 0 && (
         <GeoJSONSource id="notam-matched-airspace-src" data={notamMatchedAirspaceFC} onPress={NOOP_PRESS}>
-          <Layer id="notam-matched-airspace-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': 0.18 }} />
+          <Layer id="notam-matched-airspace-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notamMatched }} />
           <Layer id="notam-matched-airspace-border" type="line" paint={{ 'line-color': NOTAM_COLOR, 'line-width': 2.5, 'line-opacity': 0.9 }} />
         </GeoJSONSource>
       )}
 
       {/* Always mounted (empty when off or outside active plan windows): MapLibre Native throws on re-adding a removed source id. */}
       <GeoJSONSource id="dup-active-airspace-src" data={dupActiveAirspaceFC ?? EMPTY_FC} onPress={NOOP_PRESS}>
-        <Layer id="dup-active-airspace-fill" type="fill" paint={{ 'fill-color': DUP_COLOR, 'fill-opacity': 0.16 }} />
-        <Layer id="dup-active-airspace-border" type="line" paint={{ 'line-color': DUP_COLOR, 'line-width': 3, 'line-opacity': 0.9 }} />
+        <Layer id="dup-active-airspace-fill" type="fill" paint={{ 'fill-color': DAILY_USE_PLAN_COLOR, 'fill-opacity': ACTIVE_AREA_FILL_OPACITY.dailyUsePlan }} />
+        <Layer id="dup-active-airspace-border" type="line" paint={{ 'line-color': DAILY_USE_PLAN_COLOR, 'line-width': 3, 'line-opacity': 0.9 }} />
       </GeoJSONSource>
 
       {notamPolygonsFC && notamPolygonsFC.features.length > 0 && (
         <GeoJSONSource id="notam-polygons-src" data={notamPolygonsFC} onPress={NOOP_PRESS}>
-          <Layer id="notam-polygons-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': 0.12 }} />
+          <Layer id="notam-polygons-fill" type="fill" paint={{ 'fill-color': NOTAM_COLOR, 'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notam }} />
           <Layer
             id="notam-polygons-border" type="line"
             filter={['!=', ['get', 'approximate'], true]}
@@ -1532,18 +1530,12 @@ function areaContaining(data: GeoJSON.FeatureCollection | null, lng: number, lat
 }
 
 /** Landmark and obstacle symbols the map draws near the camera: the places a reporting point is moved clear of (symbolDeclutter). */
-function symbolBlockers(landmarks: GeoJSON.FeatureCollection | null | undefined, obstacles: GeoJSON.FeatureCollection | null | undefined,
+function symbolBlockers(landmarks: PointSource | null | undefined, obstacles: PointSource | null | undefined,
   showLandmarks: boolean, showObstacles: boolean, cam: { lon: number; lat: number; zoom: number }): Blocker[] {
   const out: Blocker[] = []
   const span = 0.9 * 360 / 2 ** cam.zoom * 2              // about two screen widths (degrees), generous: the exact cut is the screen in displaceReportingPoints
-  const near = (lon: number, lat: number) => Math.abs(lon - cam.lon) < span && Math.abs(lat - cam.lat) < span
-  const add = (fc: GeoJSON.FeatureCollection | null | undefined, r: number) => {
-    for (const f of fc?.features ?? []) {
-      if (f.geometry?.type !== 'Point') continue
-      const [lon, lat] = f.geometry.coordinates
-      if (near(lon, lat)) out.push({ lon, lat, r })
-    }
-  }
+  const box = [cam.lon - span, cam.lat - span, cam.lon + span, cam.lat + span] as const
+  const add = (points: PointSource | null | undefined, r: number) => eachPlaceIn(points, box, (lon, lat) => { out.push({ lon, lat, r }) })
   if (cam.zoom >= 10 && showLandmarks) add(landmarks, NATIVE_RADII.landmark(cam.zoom))
   if (cam.zoom >= 11 && showObstacles) add(obstacles, NATIVE_RADII.obstacle(cam.zoom))
   return out
@@ -1556,7 +1548,7 @@ const hasDisplaced = (fc: GeoJSON.FeatureCollection): boolean => fc.features.som
 /** Computes where the base layer's VFR reporting points are drawn (moved beside landmark / obstacle symbols; mandatory ones never) and publishes it. Renders nothing.
  *  It needs the waypoints as data: while they are only a file address (a downloaded country) the map draws them unmoved. */
 const WaypointDeclutter = React.memo(function WaypointDeclutter({ waypoints, landmarks, obstacles, showLandmarks, showObstacles }:
-  { waypoints?: GeoJSON.FeatureCollection | null; landmarks?: GeoJSON.FeatureCollection | null; obstacles?: GeoJSON.FeatureCollection | null; showLandmarks: boolean; showObstacles: boolean }) {
+  { waypoints?: GeoJSON.FeatureCollection | null; landmarks?: PointSource | null; obstacles?: PointSource | null; showLandmarks: boolean; showObstacles: boolean }) {
   const cam = useCameraView()
   const { width, height } = useWindowDimensions()
   const last = React.useRef<GeoJSON.FeatureCollection | null>(null)
@@ -1576,7 +1568,7 @@ const WaypointDeclutter = React.memo(function WaypointDeclutter({ waypoints, lan
 
 const AerodromeDetailsLayers = React.memo(function AerodromeDetailsLayers({ data, showCircuits, showHoldings, showWaypoints, landmarks, obstacles, showLandmarks, showObstacles, waypoints }:
   { data: GeoJSON.FeatureCollection; showCircuits: boolean; showHoldings: boolean; showWaypoints: boolean
-    landmarks?: GeoJSON.FeatureCollection | null; obstacles?: GeoJSON.FeatureCollection | null; showLandmarks: boolean; showObstacles: boolean
+    landmarks?: PointSource | null; obstacles?: PointSource | null; showLandmarks: boolean; showObstacles: boolean
     waypoints?: GeoJSON.FeatureCollection | null }) {
   const chosen = useCircuitFocus()
   const focus = React.useMemo(() => focusWithCircuits(data as { features: readonly Feature[] }, chosen), [data, chosen])      // an end the aerodrome draws no circuit for keeps them all
@@ -1612,8 +1604,8 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   pointTileCountries,
   airspaceDedupe,
   aerodromesSource,
-  obstaclesFc,
-  landmarksFc,
+  obstaclePoints,
+  landmarkPoints,
   aerodromesData,
   airspaceCeilingFt,
   airspaceData,
@@ -1821,8 +1813,8 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
     ctr: { inset: { w: 6, off: 3,   op: 0.22 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
     tma: { inset: { w: 10, off: 5,  op: 0.28 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
     g:   { inset: { w: 0, off: 0,   op: 0 },    bdr: { w: 1.0, dash: [2, 2] }, label: { size: 9,  field: AIRSPACE_ZONE_LABEL_TEXT_FIELD } },
-    r:   { inset: { w: 6, off: 3,   op: 0.24 }, bdr: { w: 1.8 },               label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
-    dng: { inset: { w: 6, off: 3,   op: 0.24 }, bdr: { w: 1.8, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
+    r:   { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8 },               label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
+    dng: { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
     act: { inset: { w: 5, off: 2.5, op: 0.16 }, bdr: { w: 1.0, dash: [3, 2] }, label: { size: 9,  field: AIRSPACE_LABEL_TEXT_FIELD } },
   }
   // Controlled airspace (ICAO classes A-F, plus one 'unknown class' set for areas whose
@@ -1865,9 +1857,9 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
     // Static per-class fill colours: no data-driven colour expression on a GeoJSON fill layer. An expression-valued
     // fill-color aborted the app on iOS at style load (uncaught exception in MLRNStyle setFillColor).
     ...asVariants.filter(v => v.fill).map(v => L({ id: `as-fill-${v.k}`, type: 'fill', filter: v.f, paint: { 'fill-color': v.fill, 'fill-opacity': v.kind === 'ctr' ? ['interpolate', ['linear'], ['zoom'], 10, 1, 12, 0.15] : 1 }, layout: { visibility: v.show ? 'visible' : 'none' } })),
-    L({ id: 'as-fill-r', type: 'fill', filter: filterRed, paint: { 'fill-color': AC.rFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-tra', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TRA']], paint: { 'fill-color': AC.traFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-    L({ id: 'as-fill-tsa', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TSA']], paint: { 'fill-color': AC.traFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+    L({ id: 'as-fill-r', type: 'fill', filter: filterRed, paint: { 'fill-color': AC.rMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+    L({ id: 'as-fill-tra', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TRA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
+    L({ id: 'as-fill-tsa', type: 'fill', filter: ['all', filterRestricted, ['==', ['get', 'class'], 'TSA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
     L({ id: 'as-fill-gldr', type: 'fill', filter: ['all', filterActivity, ['==', ['get', 'class'], 'GLDR']], paint: { 'fill-color': AC.gldrFill, 'fill-opacity': 1 }, layout: { visibility: showGlider ? 'visible' : 'none' } }),
     // the parachute symbol at the middle of each drop zone (PARA_ZONE_SYMBOL_LAYER), under the same switch
     L({ ...PARA_ZONE_SYMBOL_LAYER, layout: { ...PARA_ZONE_SYMBOL_LAYER.layout, visibility: showPara !== false ? 'visible' : 'none' } }),
@@ -2231,8 +2223,8 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
 
         {/* ── Aerodrome details (experimental): areas, circuits, holding orbits ── */}
         {detailsData && <AerodromeDetailsLayers data={detailsData} showCircuits={showCircuits} showHoldings={showHoldings} showWaypoints={showVfrWaypoints}
-          landmarks={landmarksFc} obstacles={obstaclesFc} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} waypoints={waypointsData} />}
-        <WaypointDeclutter waypoints={waypointsData} landmarks={landmarksFc} obstacles={obstaclesFc} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} />
+          landmarks={landmarkPoints} obstacles={obstaclePoints} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} waypoints={waypointsData} />}
+        <WaypointDeclutter waypoints={waypointsData} landmarks={landmarkPoints} obstacles={obstaclePoints} showLandmarks={!!showLandmarks} showObstacles={!!showObstacles} />
 
         {/* ── Aerodromes ───────────────────────────────────── */}
         <GeoJSONSource id="ofm-aerodromes" onPress={() => {}} data={aerodromesSource} maxzoom={AVIATION_SOURCE_MAXZOOM}>
@@ -2716,7 +2708,7 @@ export const AviationMap = React.memo(function AviationMap({
   // loads). Before, the map drew the home country's files only: across a border there was no airspace on the map.
   // Map sources get FILES (useMapData: MapLibre reads them, nothing held in JS or in props); objects only where the code
   // needs the features: aerodromes (ATC ring, details), waypoints (declutter displaces them), obstacles/landmarks of the
-  // safety set (declutter; the same parsed copy the alerts use).
+  // safety set as tables (declutter; the same ones the alerts use).
   // Airspace, obstacles, landmarks, taxiways: drawn from each country's display tiles when it has them (DisplayTileLayers,
   // the stored copy when on the device -- saved with the dataset, refreshed with it on the ground, so as current as the
   // stored GeoJSON the alerts read). As GeoJSON sources the safety countries' points alone cost ~300 MB natively on a
@@ -2748,12 +2740,12 @@ export const AviationMap = React.memo(function AviationMap({
   const runwayThresholdsData = useMapData('runwayThresholds')
   // The heavy point datasets as GeoJSON only for the safety set (route + position + home), not the view: a view touching
   // a large country loaded its whole files (Germany 24 MB) and froze the JS thread on a device. Drawn only for countries
-  // without display tiles; the parsed objects (obstaclesFc, landmarksFc) are for the declutter and the alerts.
+  // without display tiles; the tables (obstaclePoints, landmarkPoints) are for the declutter.
   const aeroWaysData           = useMapData('aeroways', 'safety', tiledCountries.aeroways)
   const obstaclesData        = useMapData('obstacles', 'safety', tiledCountries.obstacles)
   const landmarksData        = useMapData('landmarks', 'safety', tiledCountries.landmarks)
-  const obstaclesFc          = useTileData('obstacles', true, 'safety')
-  const landmarksFc          = useTileData('landmarks', true, 'safety')
+  const obstaclePoints          = useSafetyPoints('obstacles')
+  const landmarkPoints          = useSafetyPoints('landmarks')
   const detailsData          = useAerodromeDetailsData(aerodromesData)
 
   // ── Towered-airport ATC status ring (aerodromes-atc-ring layer) ─────────
@@ -4452,8 +4444,8 @@ export const AviationMap = React.memo(function AviationMap({
           hazard={hazardRef.current}
           aerodromesData={aerodromesData}
           aerodromesSource={aerodromesSource}
-          obstaclesFc={obstaclesFc}
-          landmarksFc={landmarksFc}
+          obstaclePoints={obstaclePoints}
+          landmarkPoints={landmarkPoints}
           airspaceCeilingFt={airspaceCeilingFt}
           airspaceData={airspaceData}
           atcClosedIcaos={atcClosedIcaos}

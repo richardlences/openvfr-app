@@ -256,18 +256,8 @@ function changedFiles(a: TileManifest, b: TileManifest): string[] {
   return [...names].filter(n => an[n]?.sha256 !== bn[n]?.sha256).sort()
 }
 
-/**
- * TEMPORARY, until the multi-country app reaches production: the tile host publishes the archives the multi-country
- * pipeline builds differently under the same name -- basemap and landuse cut at the border partition, hillshade whose
- * relief fades inside a served neighbour -- as `next-<cc>-<kind>.pmtiles`, so the production single-country app (same
- * tile host) keeps the files it was made for while staging tests the new ones. The apps read the next- name when the
- * manifest lists it, else the plain one (countryArchiveFile in ./countryData).
- * At the release this is set to '' (the only place in the apps); the tile host then publishes those files under the
- * plain names and drops the next- ones. ARCHIVE_TWIN_PREFIX stays, so copies stored under either name are still found
- * and cleaned up (native offlineCache).
- */
-export const NEXT_ARCHIVE_PREFIX = 'next-'
-/** The prefix the archive twins were ever published under (see NEXT_ARCHIVE_PREFIX); not changed at the release. */
+/** December 2026: basemap, landuse and hillshade were published as `next-<cc>-<kind>.pmtiles` for a while. Devices still hold copies
+ *  under those names: they are found, used and cleaned up (archiveNames, native offlineCache). */
 export const ARCHIVE_TWIN_PREFIX = 'next-'
 
 /** File name of a country's terrain archive (real heights and relief); not every country has one, see countryTerrainFile. */
@@ -328,6 +318,7 @@ export function hashSnapshot(manifest: TileManifest): Record<string, string> {
 /** Makes `data` the manifest in use; the only place that notifies listeners. */
 function adoptManifest(data: TileManifest, fromStorage: boolean): void {
   const prev = state.manifest
+  const firstFetched = !fromStorage && !manifestFetchedThisSession()
   state.manifest = data
   state.fromStorage = fromStorage
   if (prev === null) {
@@ -336,6 +327,17 @@ function adoptManifest(data: TileManifest, fromStorage: boolean): void {
     const changed = changedFiles(prev, data)
     if (changed.length) notifyListeners('update', changed)
   }
+  if (firstFetched) fetchedListeners.forEach((listener) => {
+    try { listener() } catch (err) { console.warn('[tileManifest] fetched listener failed:', err) }
+  })
+}
+
+const fetchedListeners = new Set<() => void>()
+/** Called when manifestFetchedThisSession() becomes true. After a start without a connection that is not a change of the data
+ *  (onTileManifestChanged stays silent when the stored copy was current), but what waits for a connection can start. */
+export function onTileManifestFetched(listener: () => void): () => void {
+  fetchedListeners.add(listener)
+  return () => { fetchedListeners.delete(listener) }
 }
 
 function notifyListeners(reason: TileManifestChangeReason, changed: string[]): void {
@@ -377,6 +379,19 @@ export function loadTileManifest(tilesBaseUrl: string): Promise<void> {
     .finally(() => { if (timer) clearTimeout(timer) })
   state.load = p
   return p
+}
+
+/**
+ * Fetches the manifest unless one was fetched this session: loadTileManifest keeps the result of its one attempt, so after a
+ * start without a connection nothing asked again. Call it when there may be a connection now. Resolves to whether there is one.
+ */
+export async function ensureTileManifestFetched(tilesBaseUrl: string): Promise<boolean> {
+  const running = loadTileManifest(tilesBaseUrl)
+  await running
+  if (manifestFetchedThisSession()) return true
+  if (state.load === running) state.load = null      // else another caller has started the next attempt already
+  await loadTileManifest(tilesBaseUrl)
+  return manifestFetchedThisSession()
 }
 
 /** Force a re-fetch (e.g. a user-triggered "check for updates" action). */

@@ -14,8 +14,8 @@
  * out for the current one. Hooks re-run their load on `useTileDataTick()`.
  */
 import { useEffect, useState } from 'react'
-import { onTileDataChange, type TileKey } from '../config'
-import { missingCountriesOf, onPartialDataRetry, tileDataSourceReady } from './geoJsonCache'
+import { onTileDataChange } from '../config'
+import { onPartialDataRetry, tileDataSourceReady, type ObjectKey } from './geoJsonCache'
 import { getSafetyCountries } from '@open-vfr/shared/countryData'
 import { onDeviceDataChange } from './offlineCache'
 
@@ -27,7 +27,7 @@ const RETRY_FAILED_LOAD_MS = 20_000
  * 'safety' = route + position + home only, for what is about the flight (alerts, nearest aerodrome, route weather):
  * panning the map does not change that set, so the derived data is not rebuilt while panning.
  */
-export function createTileDerived<T>(key: TileKey, derive: (fc: GeoJSON.FeatureCollection) => T, scope: 'active' | 'safety' = 'active'): () => Promise<T> {
+export function createTileDerived<T>(key: ObjectKey, derive: (fc: GeoJSON.FeatureCollection) => T, scope: 'active' | 'safety' = 'active'): () => Promise<T> {
   let cur: { key: string; p: Promise<T> } | null = null
   return async () => {
     // The data key names the countries and each file's version and source (stored copy or network).
@@ -37,11 +37,7 @@ export function createTileDerived<T>(key: TileKey, derive: (fc: GeoJSON.FeatureC
     if (!cur || cur.key !== dataKey) {
       const mine: { key: string; p: Promise<T> } = {
         key: dataKey,
-        p: src.load().then((fc) => {
-          // without some country's file: not kept, the next tick (onPartialDataRetry) derives again
-          if (missingCountriesOf(fc).length > 0) queueMicrotask(() => { if (cur === mine) cur = null })
-          return derive(fc)
-        }),
+        p: src.load().then(derive),   // without some country's file too: the key changes when it has arrived
       }
       cur = mine
       mine.p.catch(() => { if (cur === mine) cur = null })        // a failed load is retried next time
@@ -51,19 +47,19 @@ export function createTileDerived<T>(key: TileKey, derive: (fc: GeoJSON.FeatureC
 }
 
 /** createTileDerived over the SAFETY set (route + position + home): for flight-related derived data. */
-export function createSafetyTileDerived<T>(key: TileKey, derive: (fc: GeoJSON.FeatureCollection) => T): () => Promise<T> {
+export function createSafetyTileDerived<T>(key: ObjectKey, derive: (fc: GeoJSON.FeatureCollection) => T): () => Promise<T> {
   return createTileDerived(key, derive, 'safety')
 }
 
 /** Ticks when data loaded earlier may be outdated (country set, manifest, a file saved to / removed from the device, or
- *  a load that missed a country is due again): put it in a load effect's deps. */
+ *  a country whose file had failed has arrived): put it in a load effect's deps. */
 export function useTileDataTick(): number {
   const [tick, setTick] = useState(0)
   useEffect(() => {
     const bump = () => setTick(t => t + 1)
     const offData = onTileDataChange(bump)
     const offDevice = onDeviceDataChange(bump)
-    const offRetry = onPartialDataRetry(bump)   // a load came back without some country: load again
+    const offRetry = onPartialDataRetry(bump)   // a country that was missing has arrived, or a map file is due again
     return () => { offData(); offDevice(); offRetry() }
   }, [])
   return tick

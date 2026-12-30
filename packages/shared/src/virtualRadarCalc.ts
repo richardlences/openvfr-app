@@ -39,6 +39,7 @@
  * feet.
  */
 
+import { isPointTable, pointsIn, type PointSource } from './pointTable'
 import { resolveMsaMargins, type MsaMargins } from './msaMargins'
 import { distanceNm } from './routeCalc'
 import { GRID_OVER_DEM_FT, mefCellAt, mefFtAt, segmentStripMaxFt, waypointCapMaxFt, type MefGrid } from './mefGrid'
@@ -364,20 +365,21 @@ function bboxesOverlap(a: Bbox, b: Bbox): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Spatial index for point datasets (obstacles, landmarks) + cached airspace
-// bboxes, built once per FeatureCollection (WeakMap keyed by identity: the
-// geoJsonCache hands out the same parsed object until the file version
-// changes, so an edit-triggered rebuild reuses the index built by the
-// previous one instead of rescanning the whole country per call).
+// Corridor candidates for point datasets (obstacles, landmarks) + cached
+// airspace bboxes.
 //
 // Why: the old obstacle/landmark loop ran Turf's nearestPointOnLine against
 // every point inside the route's bounding box. For a diagonal route that box
 // covers most of the dataset (measured: ~50k Turf projections per profile
 // build on a synthetic 60k-point set, ~0.6 s on desktop, seconds on a tablet
-// big core). The grid below only ever visits points in cells the route
-// corridor actually passes through, and the projection itself is plain
-// segment math (projectPointToRoute) — the corridor-edge inclusion differs
-// from Turf's geodesic result by well under 1% at these scales.
+// big core). Candidates now come only from the per-leg corridor boxes: a
+// PointTable (native) answers each leg's box from its latitude bands, a
+// FeatureCollection (web) from the grid index below, cached per collection
+// (WeakMap keyed by identity: the cache hands out the same parsed object
+// until the file version changes, so an edit-triggered rebuild reuses the
+// index built by the previous one). The projection itself is plain segment
+// math (projectPointToRoute) — the corridor-edge inclusion differs from
+// Turf's geodesic result by well under 1% at these scales.
 // ---------------------------------------------------------------------------
 
 type PointIndex = {
@@ -447,6 +449,35 @@ function corridorPointCandidates(index: PointIndex, coords: [number, number][], 
     }
   }
   return [...seen].sort((x, y) => x - y)
+}
+
+const EVERYWHERE_BOX: readonly [number, number, number, number] = [-Infinity, -Infinity, Infinity, Infinity]
+
+/** The points of `source` that can lie within `corridorNm` of any route leg,
+ *  in source order, each once. A superset of the in-corridor points; the
+ *  exact lateral test (projectPointToRoute) follows. Per-leg boxes, not the
+ *  whole route's bbox: a diagonal route's bbox covers most of the country. */
+function corridorCandidates(
+  source: PointSource | undefined,
+  coords: [number, number][],
+  corridorNm: number,
+): Feature<GeoJSON.Point>[] {
+  if (!source) return []
+  if (isPointTable(source)) {
+    const seen = new Map<number, Feature<GeoJSON.Point>>()
+    if (!Number.isFinite(corridorNm) || corridorNm > 500) {
+      for (const { index, feature } of pointsIn(source, EVERYWHERE_BOX)) seen.set(index, feature)
+    } else {
+      for (let i = 0; i < coords.length - 1; i++) {
+        const a = coords[i]!, b = coords[i + 1]!
+        const box = expandBbox([Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], corridorNm)
+        for (const { index, feature } of pointsIn(source, box)) if (!seen.has(index)) seen.set(index, feature)
+      }
+    }
+    return [...seen.entries()].sort((x, y) => x[0] - y[0]).map(([, feature]) => feature)
+  }
+  const index = pointIndexFor(source)
+  return corridorPointCandidates(index, coords, corridorNm).map((pi) => index.features[pi]! as Feature<GeoJSON.Point>)
 }
 
 /** Project a point onto the route polyline in a per-segment equirectangular
@@ -534,8 +565,8 @@ interface LandmarkProps {
  * @param waypoints     The planned route waypoints (≥ 2 required)
  * @param legOverrides  Per-leg altitude/speed overrides
  * @param airspaceGeoJson  Raw GeoJSON FeatureCollection loaded from se-airspace.geojson
- * @param obstacleGeoJson  Raw GeoJSON FeatureCollection loaded from se-obstacles.geojson
- * @param landmarkGeoJson  Raw GeoJSON FeatureCollection loaded from se-landmarks.geojson
+ * @param obstaclePoints  The obstacles files (<cc>-obstacles.geojson): the parsed collection, or a PointTable of them (native)
+ * @param landmarkPoints  The same for the landmarks (<cc>-landmarks.geojson)
  *                         (optional — omitted/undefined simply yields no landmark markers,
  *                         same graceful degradation as the other optional layers)
  */
@@ -543,8 +574,8 @@ export function buildVirtualRadarProfile(
   waypoints:       RouteWaypoint[],
   legOverrides:    LegOverride[],
   airspaceGeoJson: GeoJSON.FeatureCollection,
-  obstacleGeoJson: GeoJSON.FeatureCollection,
-  landmarkGeoJson?: GeoJSON.FeatureCollection,
+  obstaclePoints: PointSource,
+  landmarkPoints?: PointSource,
   /** Same ceiling filter as the map's airspace layers (AviationMap.tsx's
    *  ceilingFilter / MapView.tsx equivalent, both `lower_ft <= ceilingFt`)
    *  -- previously never threaded through to VerticalProfile at all, so
@@ -762,15 +793,13 @@ export function buildVirtualRadarProfile(
   airspaceBands.sort((a, b) => a.lower_ft - b.lower_ft)
 
   // ── 5. Obstacle markers within lateral corridor ────────────────────────────
-  // Grid-index candidates along the corridor + plain-math projection (see the
-  // spatial-index comment above pointIndexFor): the dataset is nationwide and
+  // Corridor-box candidates (see corridorCandidates) + plain-math projection:
+  // the dataset is nationwide and
   // this runs on every route edit, so it must not scan or Turf-project every
   // point in the route's bounding box.
   const obstacleMarkers: ObstacleMarker[] = []
-  const obstacleIndex = pointIndexFor(obstacleGeoJson)
-  for (const pi of corridorPointCandidates(obstacleIndex, coords, obstacleCorridorNm)) {
-    const feature = obstacleIndex.features[pi]!
-    const ptLng = obstacleIndex.lngs[pi]!, ptLat = obstacleIndex.lats[pi]!
+  for (const feature of corridorCandidates(obstaclePoints, coords, obstacleCorridorNm)) {
+    const [ptLng, ptLat] = feature.geometry.coordinates as [number, number]
     const p = feature.properties as ObstacleProps
     const snapped = projectPointToRoute(coords, legStartNm, legDistancesNm, ptLng, ptLat)
     if (snapped.lateralNm > obstacleCorridorNm) continue
@@ -797,29 +826,25 @@ export function buildVirtualRadarProfile(
   // elevation/height fields — the renderer floors them at sampled terrain.
   const landmarkMarkers: LandmarkMarker[] = []
 
-  if (landmarkGeoJson) {
-    const landmarkIndex = pointIndexFor(landmarkGeoJson)
-    for (const pi of corridorPointCandidates(landmarkIndex, coords, landmarkCorridorNm)) {
-      const feature = landmarkIndex.features[pi]!
-      const ptLng = landmarkIndex.lngs[pi]!, ptLat = landmarkIndex.lats[pi]!
-      const p = feature.properties as LandmarkProps
-      const snapped = projectPointToRoute(coords, legStartNm, legDistancesNm, ptLng, ptLat)
-      if (snapped.lateralNm > landmarkCorridorNm) continue
+  for (const feature of corridorCandidates(landmarkPoints, coords, landmarkCorridorNm)) {
+    const [ptLng, ptLat] = feature.geometry.coordinates as [number, number]
+    const p = feature.properties as LandmarkProps
+    const snapped = projectPointToRoute(coords, legStartNm, legDistancesNm, ptLng, ptLat)
+    if (snapped.lateralNm > landmarkCorridorNm) continue
 
-      const distNm = snapped.alongNm
-      if (distNm < 0 || distNm > totalNm) continue
+    const distNm = snapped.alongNm
+    if (distNm < 0 || distNm > totalNm) continue
 
-      landmarkMarkers.push({
-        distNm: Math.round(distNm * 100) / 100,
-        id: pointId(p?.kind, ptLng, ptLat),
-        side: sideOfRoute(coords, snapped.segment, ptLng, ptLat),
-        lateralNm: Math.round(snapped.lateralNm * 10) / 10,
-        heightM: Number(p?.height_m ?? 0) || 0,
-        heightEstM: Number(p?.height_est_m ?? 0) || 0,
-        kind:   String(p?.kind ?? ''),
-        name:   String(p?.name ?? ''),
-      })
-    }
+    landmarkMarkers.push({
+      distNm: Math.round(distNm * 100) / 100,
+      id: pointId(p?.kind, ptLng, ptLat),
+      side: sideOfRoute(coords, snapped.segment, ptLng, ptLat),
+      lateralNm: Math.round(snapped.lateralNm * 10) / 10,
+      heightM: Number(p?.height_m ?? 0) || 0,
+      heightEstM: Number(p?.height_est_m ?? 0) || 0,
+      kind:   String(p?.kind ?? ''),
+      name:   String(p?.name ?? ''),
+    })
   }
 
   return {

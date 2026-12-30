@@ -45,6 +45,13 @@ export interface ChartGeoref {
   crop_corners?: [LngLat, LngLat, LngLat, LngLat]
   /** Estimated positional accuracy of the fit, metres. */
   accuracy_m?: number
+  /**
+   * Corners of equal pieces of the map frame, rows from the top, each row from the left: (n + 1) x (n + 1) points for n x n pieces. A small-scale
+   * chart bends against the map, so one flat picture is some hundred metres off in places; drawn in pieces it is not.
+   */
+  grid?: LngLat[][]
+  /** As `accuracy_m`, when the chart is drawn in the pieces of `grid`. */
+  grid_accuracy_m?: number
   printed_scale?: number | null
 }
 
@@ -125,6 +132,14 @@ function isQuad(v: unknown): v is [LngLat, LngLat, LngLat, LngLat] {
   return Array.isArray(v) && v.length === 4 && v.every(isLngLat)
 }
 
+/** More pieces than this are never needed; a larger grid is a broken file. */
+const GRID_MAX = 12
+
+function isGrid(v: unknown): v is LngLat[][] {
+  return Array.isArray(v) && v.length >= 2 && v.length <= GRID_MAX + 1
+    && v.every(row => Array.isArray(row) && row.length === v.length && row.every(isLngLat))
+}
+
 function parseGeoref(v: unknown): ChartGeoref | undefined {
   if (!v || typeof v !== 'object') return undefined
   const g = v as Record<string, unknown>
@@ -142,6 +157,10 @@ function parseGeoref(v: unknown): ChartGeoref | undefined {
     crop: cropOk ? crop as [number, number, number, number] : undefined,
     crop_corners: cropOk && isQuad(g['crop_corners']) ? g['crop_corners'] : undefined,
     accuracy_m: typeof g['accuracy_m'] === 'number' ? g['accuracy_m'] : undefined,
+    ...(cropOk && isGrid(g['grid']) ? {
+      grid: g['grid'],
+      ...(typeof g['grid_accuracy_m'] === 'number' ? { grid_accuracy_m: g['grid_accuracy_m'] } : {}),
+    } : {}),
     printed_scale: typeof g['printed_scale'] === 'number' ? g['printed_scale'] : null,
   }
 }
@@ -228,6 +247,52 @@ export function chartsForAerodrome(indexes: readonly ChartsIndex[], icao: string
 export function overlayGeometry(g: ChartGeoref): { corners: [LngLat, LngLat, LngLat, LngLat]; crop: [number, number, number, number] } {
   if (g.crop && g.crop_corners) return { corners: g.crop_corners, crop: g.crop }
   return { corners: g.corners, crop: [0, 0, 1, 1] }
+}
+
+export interface OverlayPiece {
+  /** TL, TR, BR, BL on the map. */
+  corners: [LngLat, LngLat, LngLat, LngLat]
+  /** The piece's part of the map frame, as fractions of it: [left, top, right, bottom]. */
+  part: [number, number, number, number]
+}
+
+/** Pieces per side when at most `maxPerSide` are wanted: whole steps of the grid only (6 -> 3; 5 -> 1, one flat picture). */
+function piecesPerSide(g: ChartGeoref, maxPerSide: number): number {
+  if (!g.grid || !g.crop) return 1
+  const n = g.grid.length - 1
+  for (let k = 1; k < n; k++) if (n % k === 0 && n / k <= maxPerSide) return n / k
+  return 1
+}
+
+/**
+ * The pictures to draw for an overlay: the pieces of `grid`, else the whole frame as one. `part` is within `overlayGeometry(g).crop`. `maxPerSide`: a device that
+ * needs about a second per piece draws fewer and larger ones (see `overlayAccuracy`).
+ */
+export function overlayPieces(g: ChartGeoref, maxPerSide = Infinity): OverlayPiece[] {
+  const n = piecesPerSide(g, maxPerSide)
+  if (n === 1 || !g.grid) return [{ corners: overlayGeometry(g).corners, part: [0, 0, 1, 1] }]
+  const step = (g.grid.length - 1) / n
+  const at = (i: number, j: number) => g.grid![j * step]![i * step]!
+  const out: OverlayPiece[] = []
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      out.push({ corners: [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], part: [i / n, j / n, (i + 1) / n, (j + 1) / n] })
+    }
+  }
+  return out
+}
+
+/**
+ * Position accuracy (metres) of an overlay drawn as `overlayPieces(g, maxPerSide)`. What a flat picture leaves off shrinks with the square of the pieces per side
+ * (`accuracy_m` is one picture, `grid_accuracy_m` the whole grid; the corners of a piece are exact, so its middle is off by up to twice the best flat fit's share).
+ */
+export function overlayAccuracy(g: ChartGeoref, maxPerSide = Infinity): number | undefined {
+  const n = piecesPerSide(g, maxPerSide)
+  const full = g.grid ? g.grid.length - 1 : 1
+  if (n === 1 || g.accuracy_m === undefined || g.grid_accuracy_m === undefined) return g.accuracy_m
+  if (n === full) return g.grid_accuracy_m
+  const bend = (g.accuracy_m - g.grid_accuracy_m) / (1 - 2 / full ** 2)
+  return Math.round(g.accuracy_m - bend + 2 * bend / n ** 2)
 }
 
 /**

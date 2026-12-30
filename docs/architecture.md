@@ -107,7 +107,7 @@ Layers are grouped by *kind*, not by class. Layer IDs follow `airspace-{fill,ins
 | CTR | `-ctr` | `type == CTR`, any ICAO class A–F or unknown class (`class == CTR`) | per class (`controlledStyle()`); class C CTR is magenta; unknown class neutral grey (`unknownCtl*`); fill fades out above zoom 10–12 |
 | TMA / CTA | `-tma` | every other class A–F polygon (TMA, CTA, …), and TMA/CTA of unknown class (`class` TMA/CTA) | A dark magenta; unknown class neutral grey with inset band; B/C/D blue with inset band; E same blue as a thicker line only (no band/fill); F thin lighter line; near-clear map fill |
 | RMZ / ATZ / TMZ | `-g` | `type` in RMZ/ATZ/TMZ (filed under class G in the data) | thin dashed grey outline |
-| Restricted | `-restricted`, `-border-danger` | class `R`, `TRA`, `TSA`, and danger areas (`class D` + `type D`) | red (R, danger dashed), paler orange (TRA and TSA) |
+| Restricted | `-restricted`, `-border-danger` | class `R`, `TRA`, `TSA`, and danger areas (`class D` + `type D`) | red (R, danger dashed), paler orange (TRA and TSA); faint map fill (`rMapFill`, `traMapFill`) with an inset band (`RESTRICTED_INSET`), because stacked fills multiply and hide the map |
 | Activity | `-activity` | GLDR, MODEL (default off; includes type `DRONE`: areas that only forbid drones and model aircraft, never warned about) | yellow/green |
 
 Class G (the default airspace) is never drawn. The data's class `D` mixes ICAO Class D (type CTR/TMA) with danger areas (type `D`); `airspaceDisplayClass()` in `@open-vfr/shared/airspaceColors` maps the latter to `R`. Every polygon keeps its class in its on-map boundary label (e.g. `C 1500ft MSL-FL065`, `CTR D SFC-2000ft MSL`).
@@ -218,16 +218,11 @@ countries to load (`packages/shared/src/countryScope.ts`):
   `packages/shared/src/deviceAviationData.ts`: missing safety countries are saved also in flight; updates of stored
   copies wait for the ground; auto-saved countries unused for 60 days are removed; the pilot's own downloads are never
   removed.
-- **Temporary `next-` archives** (`NEXT_ARCHIVE_PREFIX` in `@open-vfr/shared/tileManifest`, the one place it is
-  set): until this reaches production, the tile host publishes the border-cut basemap/landuse and the neighbour-aware
-  hillshade as `next-<cc>-<kind>.pmtiles`, so the production single-country app on the same tile host keeps its files.
-  `countryArchiveFile` returns the `next-` name when the manifest lists it, else the plain one (self-hosters without
-  `next-` files are unaffected). At the release the prefix becomes '' and the tile host publishes those files under the
-  plain names. A copy stored on a device under either name is found and the other one deleted on the next download or
-  removal (native `offlineCache` `storedName`, `ARCHIVE_TWIN_PREFIX`). The API server loads the same manifest
-  (`apps/api/src/tileManifestSync.ts`, checked at most every 5 minutes when a name is needed; plain names while none
-  could be loaded), so its terrain DEM and the admin tile-file table use the same names, and the table lists a
-  country's `next-` files too.
+- **Archive names** (`countryArchiveFile`): `<cc>-<kind>.pmtiles`. In December 2026 basemap, landuse and hillshade were published as
+  `next-<cc>-<kind>.pmtiles` for a while: a copy stored on a device under that name is still found, and deleted on the next download or
+  removal (native `offlineCache` `storedName`, `ARCHIVE_TWIN_PREFIX`). The API server loads the tile manifest too
+  (`apps/api/src/tileManifestSync.ts`, checked at most every 5 minutes when a name is needed), so its terrain DEM and the admin tile-file
+  table use the terrain archive exactly where the apps do.
 - **Search index** (`search-index.json`, `@open-vfr/shared/searchIndex`): every served country's aerodromes, navaids and
   reporting points without their details; web search and flight-log place names, and the native aerodrome link (which
   then loads only that country's file). Without it the apps fall back to the per-country files.
@@ -256,8 +251,12 @@ countries to load (`packages/shared/src/countryScope.ts`):
   Tried: reading obstacles / landmarks as a chunked stream and parsing only the cells along the route and around the
   aircraft: the corridor of a 650 NM route keeps 35-39 % of Germany's features, it is rebuilt several times while the
   position and route settle (each pass rescans every file, 10-33 s) and Hermes keeps the garbage, so the total moved by
-  only ~20 MB; not shipped. The way to the 150 MB is not parsing those two files into JS at all (alerts, profile and
-  declutter reading the display tiles or a compact index instead), not filtering them.
+  only ~20 MB; not shipped.
+  **Obstacles and landmarks are tables on native** (`@open-vfr/shared/pointTable`, `loadSafetyPoints`): each country's file is parsed once,
+  turned into columns of numbers and dropped. `pointsIn` gives the points of a box back as the same features in the same order, so
+  alerts, profile, MSA and declutter run the same code as web; the types keep both datasets out of `loadTileGeoJson`. Emulator, release build,
+  route EDDF-ESNQ (1,172 NM; DE, DK, SE: 158,000 points), total PSS, two runs: 1,389 / 1,412 -> 1,161 / 1,169 MB. Not loading them at all
+  saves only ~70 MB more; the chart's bitmaps are 120-150 MB of the rest.
   (tile caches, indexes, GL). Heavy layers from tiles for every country (all four served countries' tiles available):
   585 / 731 / 1082 / 1380 / 1321 MB -- the start back at the single-country release's 584 MB; airspace from tiles too:
   541 / 684 / 1065 / 1329 / 1331 MB (measured with one archive of all countries; now per country). Basemap mounted by view (below): 947-964 / 1065-1080 / 1357-1386 / 1671-1674 / 1583-1624
@@ -276,8 +275,12 @@ countries to load (`packages/shared/src/countryScope.ts`):
 - **Map files are versioned:** a stored copy keeps its URI when an update replaces it, so the map gets a copy named by its
   size and modification time (`geoJsonCache` `versionedCopy`), joined files are named by those, every file is written
   beside (unique `.part`) and moved into place, and the caches are dropped on a stored-file change. A load that missed a
-  country (its file failed) is returned marked `missingCountries`, not cached, and loaded again after 20 s
-  (`onPartialDataRetry` native, `onCountryDataRetry` web). Note: expo-file-system's `write`/`move`/`copy` are async;
+  country (its file failed) is returned marked `missingCountries` and completed later. Web: not cached, loaded again after 20 s
+  (`onCountryDataRetry`). Native: `mergedCache` keeps it and asks for just the countries that failed, or for which an older stored
+  copy stands in: after 20 s, then less and less often (5 min at most), at once when the app comes to the front or the tile host answers
+  again, and in the background only in flight. When one arrives, readers are told (`onPartialDataRetry`); nothing is recomputed while the
+  retries fail. The contract for derived data (airspace index, stations): it is kept per data key, and the key changes when a
+  country that had failed may be there (`tileDataKey`, web `countryDatasetSource`). Note: expo-file-system's `write`/`move`/`copy` are async;
   the code uses the `*Sync` variants (an un-awaited `move` raced the next write).
 - **Native file order:** the stored copy when its recorded hash equals the manifest's (or no manifest is known), else the
   network with the stored copy as the fallback. Parsed files are cached per source and dropped a few minutes after their
@@ -561,6 +564,9 @@ entries and non-https URLs).
           "corners": [[lon, lat] x4],           // whole page: TL, TR, BR, BL
           "crop": [0.05, 0.12, 0.95, 0.77],     // map frame as page fractions (l, t, r, b)
           "crop_corners": [[lon, lat] x4],      // map frame: TL, TR, BR, BL
+          "grid": [[[lon, lat], ...], ...],     // optional, small-scale charts: corners of n x n equal pieces of the map frame,
+                                                // rows from the top, (n + 1) x (n + 1) points; n is even; web draws them all, native at most 3 x 3 (overlayPieces)
+          "grid_accuracy_m": 250,               // as accuracy_m, when drawn in those pieces
           "accuracy_m": 350, "printed_scale": 250000
         }
       }]
@@ -573,7 +579,7 @@ entries and non-https URLs).
 first); every chart links to the publisher. Signed-in users also get an
 in-app viewer (`ChartViewer`, pdf.js) and, for georeferenced charts, a map
 overlay (`ChartOverlay`): the map frame (`crop`) is rendered client-side into
-a MapLibre `canvas` source at `crop_corners`, below the airspace layers, with
+a MapLibre `canvas` source at `crop_corners` (one per piece when there is a `grid`), below the airspace layers, with
 an opacity slider. A canvas source needs no network fetch, so it works under
 the CSP (`connect-src` doesn't list `blob:`/`data:`). pdf.js is loaded on
 first use only. Documents are always the publisher's own, never altered or
@@ -581,7 +587,8 @@ stored server-side: the endpoint streams them through (a few chunks in memory at
 
 **Native (Android; iOS written, not compiled):** the same `ChartsSection` in the aerodrome sheet, an in-app viewer
 (`ChartViewer`, 1x/2x/3x, pages) and the map overlay (`ChartOverlayLayer` + `ChartOverlayBar`: an `ImageSource` at
-`crop_corners`, a raster layer below the airspace, opacity slider). Differences from web, all deliberate:
+`crop_corners`, a raster layer below the airspace, opacity slider; with a `grid`, one `ImageSource` per piece, put on the map as
+soon as it is drawn, from the middle outward). Differences from web, all deliberate:
 - **Public index only.** Native reads `<cc>-charts.public.json` (released airfields) and never a preview file: there is no
   "include unreviewed" on native, and nothing in `apps/native` references a `*Preview` dataset (`charts.test.ts` checks the
   request). An unreleased airfield shows no Charts section.

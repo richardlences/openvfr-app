@@ -16,6 +16,9 @@ let storedOld: Record<string, string | null> = {}
 
 const FC = '{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[18,59]},"properties":{"icao":"ESSB"}}]}'
 
+vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } }))
+vi.mock('./connectivity', () => ({ onTileHostOnline: () => () => {} }))
+
 vi.mock('expo-file-system', () => {
   const join = (...p: Array<string | { uri: string }>) => {
     const [head, ...rest] = p.map(x => (typeof x === 'string' ? x : x.uri))

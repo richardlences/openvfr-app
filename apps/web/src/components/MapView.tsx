@@ -41,6 +41,7 @@ import type { GeoJSONSource, ExpressionSpecification } from 'maplibre-gl'
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
 import 'maplibre-gl/dist/maplibre-gl.css'
+import { ACTIVE_AREA_FILL_OPACITY, DAILY_USE_PLAN_COLOR, NOTAM_COLOR } from '@open-vfr/shared/airspaceColors'
 import {
   getMapStyle,
   COUNTRY_GEOJSON_SOURCES,
@@ -3194,8 +3195,8 @@ export default function MapView({ auth }: { auth: AuthState }) {
         type: 'fill',
         source: 'notam-circles',
         paint: {
-          'fill-color': '#e64980',
-          'fill-opacity': 0.12,
+          'fill-color': NOTAM_COLOR,
+          'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notam,
         },
       })
       map.addLayer({
@@ -3203,7 +3204,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         type: 'line',
         source: 'notam-circles',
         paint: {
-          'line-color': '#e64980',
+          'line-color': NOTAM_COLOR,
           'line-width': 1.5,
           'line-dasharray': [3, 2],
           'line-opacity': 0.8,
@@ -3228,8 +3229,8 @@ export default function MapView({ auth }: { auth: AuthState }) {
         type: 'fill',
         source: 'notam-polygons',
         paint: {
-          'fill-color': '#e64980',
-          'fill-opacity': 0.12,
+          'fill-color': NOTAM_COLOR,
+          'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notam,
         },
       })
       map.addLayer({
@@ -3238,7 +3239,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'notam-polygons',
         filter: ['!=', ['get', 'approximate'], true],
         paint: {
-          'line-color': '#e64980',
+          'line-color': NOTAM_COLOR,
           'line-width': 1.5,
           'line-opacity': 0.85,
         },
@@ -3251,7 +3252,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'notam-polygons',
         filter: ['==', ['get', 'approximate'], true],
         paint: {
-          'line-color': '#e64980',
+          'line-color': NOTAM_COLOR,
           'line-width': 1.5,
           'line-opacity': 0.85,
           'line-dasharray': [3, 2],
@@ -3271,8 +3272,8 @@ export default function MapView({ auth }: { auth: AuthState }) {
         type: 'fill',
         source: 'notam-matched-airspace',
         paint: {
-          'fill-color': '#e64980',
-          'fill-opacity': 0.18,
+          'fill-color': NOTAM_COLOR,
+          'fill-opacity': ACTIVE_AREA_FILL_OPACITY.notamMatched,
         },
       })
       map.addLayer({
@@ -3280,7 +3281,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         type: 'line',
         source: 'notam-matched-airspace',
         paint: {
-          'line-color': '#e64980',
+          'line-color': NOTAM_COLOR,
           'line-width': 2.5,
           'line-opacity': 0.9,
         },
@@ -3296,13 +3297,13 @@ export default function MapView({ auth }: { auth: AuthState }) {
         id: 'dup-active-airspace-fill',
         type: 'fill',
         source: 'dup-active-airspace',
-        paint: { 'fill-color': '#f08c00', 'fill-opacity': 0.16 },
+        paint: { 'fill-color': DAILY_USE_PLAN_COLOR, 'fill-opacity': ACTIVE_AREA_FILL_OPACITY.dailyUsePlan },
       })
       map.addLayer({
         id: 'dup-active-airspace-border',
         type: 'line',
         source: 'dup-active-airspace',
-        paint: { 'line-color': '#f08c00', 'line-width': 3, 'line-opacity': 0.9 },
+        paint: { 'line-color': DAILY_USE_PLAN_COLOR, 'line-width': 3, 'line-opacity': 0.9 },
       })
 
       // ── Point-only NOTAM markers (clustered) ─────────────────────
@@ -3328,7 +3329,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'notam-points',
         filter: ['has', 'point_count'],
         paint: {
-          'circle-color': '#e64980',
+          'circle-color': NOTAM_COLOR,
           'circle-opacity': 0.85,
           'circle-radius': ['step', ['get', 'point_count'], 12, 10, 16, 25, 20],
           'circle-stroke-width': 1.5,
@@ -3353,7 +3354,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'notam-points',
         filter: ['!', ['has', 'point_count']],
         paint: {
-          'circle-color': '#e64980',
+          'circle-color': NOTAM_COLOR,
           'circle-opacity': 0.9,
           'circle-radius': 7,
           'circle-stroke-width': 1.5,
@@ -3369,7 +3370,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'notam-obstacles',
         minzoom: NOTAM_OBSTACLE_MIN_ZOOM,
         paint: {
-          'circle-color': '#e64980',
+          'circle-color': NOTAM_COLOR,
           'circle-opacity': 0.9,
           'circle-radius': 5,
           'circle-stroke-width': 1.5,
@@ -3441,7 +3442,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         paint: {
           'circle-radius': 14,
           'circle-color': 'rgba(230,73,128,0.18)',
-          'circle-stroke-color': '#e64980',
+          'circle-stroke-color': NOTAM_COLOR,
           'circle-stroke-width': 3,
         },
       })
@@ -3449,7 +3450,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         id: 'notam-coordinate-highlight-dot',
         type: 'circle',
         source: 'notam-coordinate-highlight',
-        paint: { 'circle-radius': 3.5, 'circle-color': '#e64980' },
+        paint: { 'circle-radius': 3.5, 'circle-color': NOTAM_COLOR },
       })
 
       // ── Terrain colour-relief (DEM elevation bands) ──────────────────────────

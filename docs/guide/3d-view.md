@@ -11,7 +11,7 @@ at its planned altitudes, and other traffic at its reported altitude. It
 helps you see whether an airspace is above you or in your way, where a
 floor steps down, and how high a leg passes over a ridge.
 
-The 3D view is in the web app (the mobile app does not have it yet).
+The 3D view is in beta, in the web app only (the mobile app does not have it yet).
 Select **3D** in the map buttons at the top right. Select **2D** in the
 bar at the bottom, or the 3D button again, to go back to the flat map.
 
@@ -19,6 +19,8 @@ bar at the bottom, or the 3D button again, to go back to the flat map.
 > generalised model and peaks can read several hundred feet too low.
 > Never use it to judge terrain or obstacle clearance; use the vertical
 > profile, the MSA and the chart for that.
+
+![Web app: the 3D view of an example flight from Östersund to Åre, with airspace volumes, name tags and the status card (satellite ground off)](./images/web-3d-view.png)
 
 ## What you see
 
@@ -94,6 +96,8 @@ the ground, and the view turns to show the whole flight. If a route was
 planned for that flight, it is drawn too, at its planned levels, so you
 can compare plan and flight.
 
+![Web app: replaying a flight log in 3D, with the slider, speed, camera choice and the altitude profile below](./images/web-3d-replay.png)
+
 Select **play** to replay the flight: an aircraft follows the track in
 recorded time, 10×, 30× or 120× faster (the speed button), with the camera
 following it. The slider moves to any moment; the time and altitude are
@@ -124,6 +128,8 @@ options to fade airspace wholly above or below your altitude.
 ## Options
 
 Select the sliders button in the bottom bar.
+
+![Web app: the 3D view options for airspace, ground and camera](./images/web-3d-options.png)
 
 - **Airspace:**
   - **Volumes:** airspace as volumes.

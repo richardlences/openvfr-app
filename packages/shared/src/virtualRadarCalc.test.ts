@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 
 import { plannedAltitudeLine, buildVirtualRadarProfile, DEFAULT_PERF_MODEL, distanceAlongRouteNm, routeLengthNm } from './virtualRadarCalc'
+import { pointTableOf } from './pointTable'
 describe('plannedAltitudeLine on a short route', () => {
   const prof = [
     { distNm: 0, altFt: 1700 }, { distNm: 2.7, altFt: 1700 },
@@ -67,7 +68,7 @@ describe('distanceAlongRouteNm on a route that runs over its own track', () => {
   })
 })
 
-describe('obstacle/landmark corridor markers (grid-indexed projection)', () => {
+describe('obstacle/landmark corridor markers (corridor candidates + plain-math projection)', () => {
   // East-west route at lat 55.5, ~0.4° lng ≈ 13.7 NM per leg segment at this latitude.
   const route = [
     { name: 'A', lat: 55.5, lng: 13.3 },
@@ -106,6 +107,13 @@ describe('obstacle/landmark corridor markers (grid-indexed projection)', () => {
     expect(wide.obstacles.map(o => o.name)).toContain('NEAR1')
     const narrowAgain = buildVirtualRadarProfile(route, [], empty, obstacles, undefined, Infinity, 3500, { obstacleNm: 5 })
     expect(narrowAgain.obstacles.map(o => o.name)).not.toContain('NEAR1')
+  })
+
+  it('gives the same markers from point tables (native) as from the collections (web)', () => {
+    const fromTables = buildVirtualRadarProfile(route, [], empty, pointTableOf(obstacles as never), pointTableOf(landmarks as never), Infinity, 3500, { obstacleNm: 5, landmarkNm: 5 })
+    const fromCollections = buildVirtualRadarProfile(route, [], empty, obstacles, landmarks, Infinity, 3500, { obstacleNm: 5, landmarkNm: 5 })
+    expect(fromTables.obstacles).toEqual(fromCollections.obstacles)
+    expect(fromTables.landmarks).toEqual(fromCollections.landmarks)
   })
 })
 
