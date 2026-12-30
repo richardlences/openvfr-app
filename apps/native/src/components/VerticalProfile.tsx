@@ -111,7 +111,6 @@ import { usePersistedFlag } from '../utils/usePersistedFlag'
 import { projectTrafficMarks, trafficOpacity, type RadarTrafficTarget } from '@open-vfr/shared/radarTraffic'
 import { API_BASE } from '../config'
 import { getOfflineDem } from '../utils/terrainDem'
-import { crashCheckLog } from '../utils/crashCheck'
 import { loadSafetyGeoJson, loadSafetyPoints } from '../utils/geoJsonCache'
 import type { PointTable } from '@open-vfr/shared/pointTable'
 import { useTileDataTick } from '../utils/tileDerived'
@@ -1631,10 +1630,6 @@ export const VerticalProfile = React.memo(function VerticalProfile({
   }), [chartW, chartH, totalNm, yMax, yMin, zoom, maxPlotW])
   const { plotW, plotH, contentW, scrollable, xOf, yOf } = layout
   const plotBottom = MARGIN_T + plotH
-  const chartShown = !collapsed && chartW > 0 && totalNm > 0
-  useEffect(() => {
-    if (chartShown) crashCheckLog('profile shown', `${Math.round(totalNm)} NM, ${Math.round(contentW)} x ${Math.round(chartH)} dp`)
-  }, [chartShown, totalNm, contentW, chartH])
 
   // Weather stations projected onto the route's distance axis — wind
   // arrows + cloud-base layers drawn directly in the vertical profile, not

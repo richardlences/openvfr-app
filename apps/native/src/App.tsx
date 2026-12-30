@@ -4,19 +4,14 @@
 
 import React from 'react'
 import { StatusBar } from 'expo-status-bar'
-import { NavigationBar } from 'expo-navigation-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
-import { View, ActivityIndicator, Text, Platform } from 'react-native'
-
-// Only the store-screenshot build (eas.json "screenshots" profile) sets this:
-// hide the system status and navigation bars so captures show just the app.
-const SCREENSHOT_MODE = process.env.EXPO_PUBLIC_SCREENSHOT_MODE === '1'
+import { View, ActivityIndicator, Text } from 'react-native'
 
 class ErrorBoundary extends React.Component<{children: React.ReactNode}, {error: string|null}> {
   state = { error: null }
-  componentDidCatch(e: Error) { crashCheckLog('render error', e.message); this.setState({ error: e.message + '\n' + (e as any).componentStack }) }
+  componentDidCatch(e: Error) { this.setState({ error: e.message + '\n' + (e as any).componentStack }) }
   render() {
     if (this.state.error) return <View style={{flex:1,padding:16,backgroundColor:'#0a0e16'}}><Text style={{color:'#ff6b6b',fontSize:11}}>{this.state.error}</Text></View>
     return this.props.children
@@ -45,7 +40,6 @@ import { AppUpdateBanner } from './components/AppUpdateBanner'
 import * as Updates from 'expo-updates'
 import { inSafeMode, leaveSafeMode } from './utils/bootGuard'
 import { SafeModeScreen } from './components/SafeModeScreen'
-import { CRASH_CHECK, crashCheckLog } from './utils/crashCheck'
 
 function AppShell() {
   const styles = useThemedStyles(makeStyles)
@@ -56,29 +50,17 @@ function AppShell() {
   // openvfr://environment/<id> -> switch production/staging (environment.ts).
   useEnvironmentDeepLink()
 
-  React.useEffect(() => {
-    if (SCREENSHOT_MODE && Platform.OS === 'android') {
-      NavigationBar.setHidden(true)
-    }
-  }, [])
-
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        {/* iPhone Duo: keep the status bar horizontal at the top instead of in
-            iOS's vertical rail. The map is full screen with its own control
-            column; the rail pushed that column left of a large clock block.
-            Apple allows opting out per screen for layouts that horizontal
-            bars serve better (preferredVerticalBarBehavior); the map screen
-            stays mounted under every other screen, so it applies app-wide. */}
-        <StatusBar style="light" hidden={SCREENSHOT_MODE} verticalBarBehaviorIOS="disabled" />
+        <StatusBar style="light" />
         {state.status === 'loading' && (
           <View style={styles.splash}>
             <ActivityIndicator color={theme.accentBlue} size="large" />
           </View>
         )}
-        {!CRASH_CHECK && (state.status === 'unauthenticated' || (state.status === 'authenticated' && !state.user.name)) && <LoginScreen />}
-        {((state.status === 'authenticated' && !!state.user.name) || (CRASH_CHECK && state.status !== 'loading')) && <AppNavigator />}
+        {(state.status === 'unauthenticated' || (state.status === 'authenticated' && !state.user.name)) && <LoginScreen />}
+        {state.status === 'authenticated' && !!state.user.name && <AppNavigator />}
         {state.status === 'authenticated' && !!state.user.name && <PasskeyPromptModal />}
         <SystemMessages />
         {Updates.isEnabled && <AppUpdateBanner />}

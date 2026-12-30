@@ -10,7 +10,6 @@ import {
 } from '@open-vfr/shared/basemapStack'
 import { showTrajectoryLine, DEFAULT_AUTO_FLY_THRESHOLDS, type AutoFlyThresholds } from '@open-vfr/shared/autoFlyDetect'
 import { nativeLayers, type LayerProps, type NativeLayer } from '../utils/nativeLayers'
-import { CRASH_CHECK, CRASH_CHECK_HAZARD } from '../utils/crashCheck'
 import { reportMapMounting, reportMapStyleLoaded } from '../utils/bootGuard'
 import { Layer } from './SafeLayer'
 import React, { useRef, useCallback, useMemo, useEffect, useState } from 'react'
@@ -3155,7 +3154,7 @@ export const AviationMap = React.memo(function AviationMap({
   }, [countryArchives, pointTileCountries])
   // In steps: the layers are only drawn again when the step changes.
   const hazardRef = useRef<HazardLevel | null>(null)
-  hazardRef.current = CRASH_CHECK ? CRASH_CHECK_HAZARD : flyingActive ? hazardLevel(hazardRef.current, gpsPosition, terrainFt) : null
+  hazardRef.current = flyingActive ? hazardLevel(hazardRef.current, gpsPosition, terrainFt) : null
   const onViewportChangeRef = useRef(onViewportChange)
   onViewportChangeRef.current = onViewportChange
 

@@ -29,7 +29,6 @@
  * while the device is moving at flying speed; it waits for the next check on
  * the ground. A block already shown stays until the app is updated.
  */
-import { CRASH_CHECK } from '../utils/crashCheck'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Linking, Platform } from 'react-native'
 import * as Application from 'expo-application'
@@ -55,10 +54,6 @@ const FLYING_SPEED_MS = 15
 const FIX_MAX_AGE_MS = 2 * 60_000
 /** Do not re-check more often than this on quick foreground switches. */
 const MIN_CHECK_INTERVAL_MS = 60_000
-
-/** Store-screenshot build (apps/native/eas.json `screenshots` profile): it runs against the production api as build 1,
- *  which the api's per-platform minimum build blocks as soon as one is set, so the gate (and the store nudge) is off. */
-const SCREENSHOT_MODE = process.env.EXPO_PUBLIC_SCREENSHOT_MODE === '1'
 
 const platform = Platform.OS === 'android' || Platform.OS === 'ios' ? Platform.OS : null
 const curVersion = Application.nativeApplicationVersion ?? '0.0.0'
@@ -225,7 +220,6 @@ export function useForceUpdate(): { required: boolean; openUpdate: () => Promise
   const playOffered = useRef(false)
 
   const check = useCallback(async () => {
-    if (SCREENSHOT_MODE || CRASH_CHECK) return
     if (Date.now() - lastCheck.current < MIN_CHECK_INTERVAL_MS) return
     lastCheck.current = Date.now()
     void installDownloadedUpdate()
