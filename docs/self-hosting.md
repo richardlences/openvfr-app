@@ -213,9 +213,11 @@ python3 scripts/build-slovakia-data.py --out-dir apps/web/public/tiles
 To allow the API chart pass-through to stream official Slovak AD 2 and VFR
 Manual PDF charts for the web app, include `aim.lps.sk,gis.lps.sk` in
 `CHART_DOCUMENT_HOSTS`. For the Slovakia basemap extract (bbox
-`16.8,47.7,22.6,49.6`), use `pmtiles extract` on a Protomaps build and the
-Geofabrik `europe/slovakia-latest.osm.pbf` extract for
-landuse/landmarks/water.
+`16.8,47.7,22.6,49.6`), clip along the country border instead of shipping a
+raw overlapping `pmtiles extract --bbox=...` archive (and follow step 4 above
+for z7–z8 `landuse`, `minzoom=9` `sk-landuse.pmtiles`, and summit thinning /
+`> 9000 m` filtering). Use the Geofabrik `europe/slovakia-latest.osm.pbf`
+extract for landuse/landmarks/water.
 
 ### Czechia (`cz` / LKAA FIR) quick-start pipeline
 
@@ -234,9 +236,11 @@ python3 scripts/build-czechia-data.py --out-dir apps/web/public/tiles
 To allow the API chart pass-through to stream official Czech AD 2 and VFR
 Manual PDF charts for the web app, include `aim.rlp.cz` in
 `CHART_DOCUMENT_HOSTS`. For the Czechia basemap extract (bbox
-`12.1,48.5,18.9,51.1`), use `pmtiles extract` on a Protomaps build and the
-Geofabrik `europe/czech-republic-latest.osm.pbf` extract for
-landuse/landmarks/water.
+`12.1,48.5,18.9,51.1`), clip along the country border instead of shipping a
+raw overlapping `pmtiles extract --bbox=...` archive (and follow step 4 above
+for z7–z8 `landuse`, `minzoom=9` `cz-landuse.pmtiles`, and summit thinning /
+`> 9000 m` filtering). Use the Geofabrik
+`europe/czech-republic-latest.osm.pbf` extract for landuse/landmarks/water.
 
 ### Hungary (`hu` / LHCC FIR) quick-start pipeline
 
@@ -256,9 +260,11 @@ To allow the API chart pass-through to stream official Hungarian AD 2 and
 VFR Manual PDF charts for the web app, include
 `ais-en.hungarocontrol.hu,storage.hungarocontrol.hu` in
 `CHART_DOCUMENT_HOSTS`. For the Hungary basemap extract (bbox
-`16.1,45.7,22.9,48.6`), use `pmtiles extract` on a Protomaps build and the
-Geofabrik `europe/hungary-latest.osm.pbf` extract for
-landuse/landmarks/water.
+`16.1,45.7,22.9,48.6`), clip along the country border instead of shipping a
+raw overlapping `pmtiles extract --bbox=...` archive (and follow step 4 above
+for z7–z8 `landuse`, `minzoom=9` `hu-landuse.pmtiles`, and summit thinning /
+`> 9000 m` filtering). Use the Geofabrik `europe/hungary-latest.osm.pbf`
+extract for landuse/landmarks/water.
 
 ### Austria (`at` / LOVV FIR) quick-start pipeline
 
@@ -276,9 +282,11 @@ python3 scripts/build-austria-data.py --out-dir apps/web/public/tiles
 To allow the API chart pass-through to stream official Austrian AD 2 / AD 3
 PDF charts for the web app, include `eaip.austrocontrol.at` in
 `CHART_DOCUMENT_HOSTS`. For the Austria basemap extract (bbox
-`9.5,46.4,17.2,49.0`), use `pmtiles extract` on a Protomaps build and the
-Geofabrik `europe/austria-latest.osm.pbf` extract for
-landuse/landmarks/water.
+`9.5,46.4,17.2,49.0`), clip along the country border instead of shipping a
+raw overlapping `pmtiles extract --bbox=...` archive (and follow step 4 above
+for z7–z8 `landuse`, `minzoom=9` `at-landuse.pmtiles`, and summit thinning /
+`> 9000 m` filtering). Use the Geofabrik `europe/austria-latest.osm.pbf`
+extract for landuse/landmarks/water.
 
 ## 3. Auth / API configuration
 

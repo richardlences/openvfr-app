@@ -505,8 +505,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[write] manifest.json updated for country '{COUNTRY_CODE}' (AIRAC {airac})")
     print(
         "\nNext (optional basemap/landuse/terrain PMTiles for Austria bbox 9.5,46.4,17.2,49.0):\n"
-        "  pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles "
+        "  Clip along the border rather than shipping raw overlapping --bbox extracts:\n"
+        "    pmtiles extract https://build.protomaps.com/<YYYYMMDD>.pmtiles "
         f"{out_dir}/at-basemap.pmtiles --bbox=9.5,46.4,17.2,49.0 --minzoom=7 --maxzoom=12\n"
+        "  (Raw --bbox extracts overlap neighbor tiles 2-4x and keep heavy z7-z8 landuse polygons;\n"
+        "   simplify/drop z7-z8 landuse, start at-landuse.pmtiles at minzoom=9, thin summits by zoom,\n"
+        "   and filter OSM elevation typos > 9000 m.)\n"
         "  Geofabrik OSM extract: https://download.geofabrik.de/europe/austria-latest.osm.pbf\n"
         "  See docs/self-hosting.md for landuse, hillshade/terrain, contours and MEF grids."
     )
