@@ -2150,6 +2150,8 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
           key={`osm-landuse@${cc}|${landuse}`}
           id={`osm-landuse@${cc}`}
           url={landuse}
+          // Skip z7 (17k+ polygons, ~550 KB) and z8 (6k+ polygons, ~230 KB): landuse detail is for aviation zooms (9-12).
+          minzoom={9}
           maxzoom={landuseMaxzoom}
           // Attribution parity with web's getLanduseSource() (map-style.ts) —
           // MapLibre Native's (i) attribution dialog only lists what each
@@ -2163,6 +2165,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
               id={`landuse-fill-${lu.k}@${cc}`}
               filter={['==', ['get', 'kind'], lu.kind] as any}
               type="fill"
+              minzoom={9}
               source={`osm-landuse@${cc}`}
               {...{'source-layer': 'landuse'} as any}
               // BUG FIX (found live on device): MapLibre React Native inserts

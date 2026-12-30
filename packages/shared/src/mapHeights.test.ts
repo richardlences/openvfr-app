@@ -1,8 +1,8 @@
 import { createExpression, featureFilter, latest } from '@maplibre/maplibre-gl-style-spec'
 import { describe, expect, it, vi } from 'vitest'
 import { CONTOUR_LABEL_FILTER, CONTOUR_LABEL_TEXT, CONTOUR_LINE_OPACITY, CONTOUR_LINE_WIDTH } from './contourStyle'
-import { iosUnsafeCaseConditions } from './iosSafeExpression'
-import { summitLayers, summitText } from './summitLayers'
+import { iosUnsafeCaseConditions, iosUnsafeFilterConditions } from './iosSafeExpression'
+import { SUMMIT_ZOOM_FILTER, summitLayers, summitText } from './summitLayers'
 
 const spec = latest as unknown as Record<string, Record<string, unknown>>
 const at = (expr: unknown, prop: unknown, zoom: number, properties: Record<string, unknown>): unknown => {
@@ -51,6 +51,15 @@ describe('summits', () => {
   })
   it('hidden when switched off', () => {
     expect(summitLayers({ distance: 'nm' }, false).every((l) => l.layout.visibility === 'none')).toBe(true)
+  })
+  it('thins lower peaks when zoomed out and stays iOS-safe', () => {
+    const f = featureFilter(SUMMIT_ZOOM_FILTER as never, 'layers[0].filter')
+    const shown = (zoom: number, sort: number) => f.filter({ zoom } as never, { type: 1, properties: { sort } } as never)
+    expect([shown(8, -1600), shown(8, -1000), shown(9, -1300), shown(9, -1000), shown(10, -950), shown(10, -700), shown(11, -650), shown(11, -300), shown(12, -150)]).toEqual([
+      true, false, true, false, true, false, true, false, true,
+    ])
+    expect(f.filter({ zoom: 8 } as never, { type: 1, properties: {} } as never)).toBe(true)
+    expect(iosUnsafeFilterConditions(SUMMIT_ZOOM_FILTER as never)).toEqual([])
   })
 })
 

@@ -19,12 +19,28 @@ export function summitText(units: Pick<Units, 'distance'>): unknown[] {
   return ['step', ['zoom'], ['get', height], 10, ['get', full]]
 }
 
+/**
+ * Keep only higher peaks when zoomed out (sort = -elevation_m). Some regional archives pack 1,000+ peaks into a single
+ * z8 tile; shaping and collision-checking all of them dropped Android map rendering from 93 FPS to 3.7 FPS.
+ * Missing `sort` falls back to -9999 so untagged features stay visible.
+ */
+const SUMMIT_SORT = ['to-number', ['get', 'sort'], 0]
+export const SUMMIT_ZOOM_FILTER: unknown[] = [
+  'any',
+  ['!', ['has', 'sort']],
+  ['>=', ['zoom'], 12],
+  ['all', ['>=', ['zoom'], 11], ['<=', SUMMIT_SORT, -600]],
+  ['all', ['>=', ['zoom'], 10], ['<=', SUMMIT_SORT, -900]],
+  ['all', ['>=', ['zoom'], 9], ['<=', SUMMIT_SORT, -1200]],
+  ['<=', SUMMIT_SORT, -1500],
+]
+
 export function summitLayers(units: Pick<Units, 'distance'>, visible: boolean): MapLayer[] {
   const visibility = visible ? 'visible' : 'none'
   const font = ['Noto Sans Regular']
   return [
     {
-      id: SUMMIT_LAYER_IDS[0], type: 'circle', minzoom: 8, filter: ['==', ['get', 'kind'], 'peak'],
+      id: SUMMIT_LAYER_IDS[0], type: 'circle', minzoom: 8, filter: ['all', ['==', ['get', 'kind'], 'peak'], SUMMIT_ZOOM_FILTER],
       layout: { visibility },
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.8, 12, 3],
@@ -38,10 +54,11 @@ export function summitLayers(units: Pick<Units, 'distance'>, visible: boolean): 
       paint: { 'text-color': SUMMIT_COLORS.mark, 'text-halo-color': SUMMIT_COLORS.halo, 'text-halo-width': 1.4 },
     },
     {
-      id: SUMMIT_LAYER_IDS[2], type: 'symbol', minzoom: 8,
+      id: SUMMIT_LAYER_IDS[2], type: 'symbol', minzoom: 8, filter: SUMMIT_ZOOM_FILTER,
       layout: {
         visibility, 'text-field': summitText(units), 'text-font': font, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 9.5, 12, 11.5],
-        'text-variable-anchor': ['bottom', 'top', 'left', 'right'], 'text-radial-offset': 0.6, 'text-justify': 'auto', 'text-max-width': 9,
+        // Single anchor instead of 4-way variable-anchor: 4x less collision placement work on dense mountain tiles.
+        'text-anchor': 'top', 'text-offset': [0, 0.35], 'text-justify': 'center', 'text-max-width': 9,
         'symbol-sort-key': ['get', 'sort'],
       },
       paint: { 'text-color': SUMMIT_COLORS.text, 'text-halo-color': SUMMIT_COLORS.halo, 'text-halo-width': 1.4 },
