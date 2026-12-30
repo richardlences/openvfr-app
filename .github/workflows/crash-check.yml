@@ -49,7 +49,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@v6
         with:
-          java-version: '17'
+          java-version: '27'
           distribution: 'temurin'
       - name: Pull the build environment (EAS production)
         uses: ./.github/actions/eas-env-pull

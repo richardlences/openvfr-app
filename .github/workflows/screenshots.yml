@@ -99,7 +99,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@v6
         with:
-          java-version: '17'
+          java-version: '27'
           distribution: 'temurin'
       - name: Cache Gradle
         uses: actions/cache@v6
@@ -242,7 +242,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: actions/setup-java@v6
         with:
-          java-version: '17'
+          java-version: '27'
           distribution: 'temurin'
       - name: Install Maestro
         run: |
@@ -332,7 +332,7 @@ jobs:
       # HTTP 409 after the build had finished) should cost seconds, not an hour.
       - uses: actions/setup-java@v6
         with:
-          java-version: '17'
+          java-version: '27'
           distribution: 'temurin'
       - name: Install Maestro
         # Newer than the Android job's: 2.11+ is being tried for the iPhone Duo
