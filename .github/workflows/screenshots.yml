@@ -107,7 +107,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-android-${{ hashFiles('pnpm-lock.yaml', 'apps/native/package.json') }}
+          key: gradle-android-${{ hashFiles('pnpm-lock.yaml', 'apps/native/package.json', 'apps/native/plugins/**') }}
           restore-keys: |
             gradle-android-
       - name: Enable Gradle build cache
@@ -119,7 +119,7 @@ jobs:
           # library subproject). Kept as cheap insurance against other
           # Metaspace-heavy tasks (Kotlin/NDK compilation) under
           # org.gradle.parallel.
-          printf 'org.gradle.caching=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m\n' >> ~/.gradle/gradle.properties
+          printf 'org.gradle.caching=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m\n' >> ~/.gradle/gradle.properties
           # The screenshot APK only runs on the x86_64 emulators (plus
           # arm64-v8a so the same APK can be sideloaded onto a phone to
           # check). User-home gradle.properties overrides the project's,

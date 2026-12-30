@@ -343,7 +343,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
           EAS_OWNER: ${{ vars.EAS_OWNER }}
-        run: npx eas-cli submit --platform ios --profile production --non-interactive --path "${{ steps.build.outputs.artifact }}"
+        run: npx --yes eas-cli@28.3.1 submit --platform ios --profile production --non-interactive --path "${{ steps.build.outputs.artifact }}"
 
       - name: Delete App Store Connect API key
         if: always()

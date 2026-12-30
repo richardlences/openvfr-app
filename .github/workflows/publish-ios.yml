@@ -81,7 +81,7 @@ jobs:
             echo "No build-*.ipa artifact found in downloaded run." >&2
             exit 1
           fi
-          npx eas-cli submit --platform ios --profile production --non-interactive --path "$artifact"
+          npx --yes eas-cli@28.3.1 submit --platform ios --profile production --non-interactive --path "$artifact"
 
       - name: Delete App Store Connect API key
         if: always()

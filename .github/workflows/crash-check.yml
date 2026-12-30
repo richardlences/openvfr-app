@@ -78,7 +78,7 @@ jobs:
       - name: Set up Gradle and ccache
         run: |
           mkdir -p ~/.gradle
-          printf 'org.gradle.caching=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m\nreactNativeArchitectures=x86_64\n' >> ~/.gradle/gradle.properties
+          printf 'org.gradle.caching=true\norg.gradle.parallel=true\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m\nreactNativeArchitectures=x86_64\n' >> ~/.gradle/gradle.properties
           sudo apt-get update >/dev/null && sudo apt-get install -y --no-install-recommends ccache >/dev/null
           {
             echo "CCACHE_DIR=$HOME/.cache/ccache"
