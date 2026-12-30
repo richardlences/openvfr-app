@@ -161,10 +161,28 @@ The general shape of a data-prep pipeline for each dataset type:
    using raw overlapping `pmtiles extract --bbox=...` extracts: unclipped
    whole-tile extracts duplicate geometry and labels 2–4× along borders and
    flood mobile workers with tens of thousands of vertex commands per z7–z8
-   tile. For `<cc>-summits.pmtiles`, thin peaks per zoom level during tiling
-   and filter out impossible elevation typos (e.g. `> 9000 m` from missing
-   decimal points in OSM). Refresh `manifest.json` (step 6) after replacing
-   any archive.
+   tile. For `<cc>-summits.pmtiles`, pre-tier features per zoom with
+   `scripts/tier-summits.py` and filter out impossible elevation typos
+   (e.g. `> 9000 m` from missing decimal points in OSM). Do **not** rely on
+   `--drop-smallest-as-needed --extend-zooms-if-still-dropping` alongside
+   `-r1 --no-feature-limit --no-tile-size-limit`: the limit flags disable
+   dropping completely, and `--drop-smallest-as-needed` does not rank Point
+   features meaningfully.
+
+   ```sh
+   # Summits: tier by elevation (z8 >= 1500m, z9 >= 1200m, z10 >= 900m, z11 >= 600m, z12 all; passes z9+)
+   python3 scripts/tier-summits.py summits.clean.geojsonseq | \
+     tippecanoe -o sk-summits.mbtiles --force -q -Z8 -z12 -l summits -r1 \
+       --no-feature-limit --no-tile-size-limit
+
+   # Quick basemap region extract using the repo's coarse Natural Earth outline
+   # (reduces overlapping tiles vs --bbox; still keeps whole border tiles — use
+   # `osmium extract -p country.poly` before tiling for exact zero-overlap clipping):
+   node scripts/export-country-polygon.mjs sk > sk.geojson
+   pmtiles extract <source>.pmtiles sk-basemap.pmtiles --region=sk.geojson --minzoom=7 --maxzoom=12
+   ```
+
+   Refresh `manifest.json` (step 6) after replacing any archive.
 5. **Terrain**: download Copernicus GLO-30 DEM tiles for your region, mosaic,
    then either encode as Terrarium-RGB raster-dem PMTiles (terrain)
    or extract vector isolines with `gdal_contour` and tile with tippecanoe
