@@ -2489,6 +2489,15 @@ function MapScreenForCountry() {
           const actions: MapPopoverAction[] = []
           if (info) actions.push({ key: 'details', icon: 'info', accessibilityLabel: 'Details',
             onPress: () => { setRoutePopover(null); void handleFeatureTap(info.features, info.lngLat) } })
+          // A point already in the route can be added to the end again: the
+          // return leg of a round trip (departure = destination), or
+          // extending onto any earlier point. Ground only, and never the
+          // last waypoint — appending that would make a zero-length leg.
+          if (!flyingActive && idx < waypoints.length - 1) {
+            actions.push({ key: 'add', icon: 'addCircle', label: 'Add to route',
+              accessibilityLabel: 'Add this point to the end of the route',
+              onPress: () => { setRoutePopover(null); addWaypoint(wp); setExtending(true) } })
+          }
           if (flyingActive && activePosition && idx >= activeWpIdx) {
             const labels = DIRECT_ACTION_LABELS[directKind(wp)]
             actions.push({ key: 'direct', icon: 'plane', label: labels.short, accessibilityLabel: labels.long,

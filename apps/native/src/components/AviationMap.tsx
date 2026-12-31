@@ -77,6 +77,7 @@ import {
   type FollowSnapshot,
 } from '@open-vfr/shared/followZoom'
 import type { RouteWaypoint } from '../utils/routeCalc'
+import { resolvePlanTap } from '../utils/planTap'
 import { legHandleMounted, pointHandleMounted, type RouteHandle } from '../utils/routeHandles'
 import { advancePosition, bearingDeg, distanceNm, magneticBearingDeg } from '../utils/routeCalc'
 import { legLabelVariants } from '@open-vfr/shared/legLabels'
@@ -4278,39 +4279,30 @@ export const AviationMap = React.memo(function AviationMap({
           ),
         ])
           .then(([legHits, hits, ptHits]) => {
-            // Tapping the route's (ringed) end again stops extending, rather
-            // than adding the same point twice.
-            if (onRouteEndTap && ptHits.some(f => f.properties?.wpIndex === waypoints.length - 1)) {
-              onRouteEndTap()
-              return
-            }
-            // Leg hit takes priority over snap/append — insert waypoint
-            // mid-route instead of appending at end (mirrors web's
-            // MapView.tsx planning-mode click handler).
-            const legHit = legHits[0]
-            if (legHit && onLegTap) {
-              onLegTap(legHit.properties?.legIndex as number, { lat: lngLat[1], lng: lngLat[0] })
-              return
-            }
-            // Same rule as a drag drop: nothing nearby = raw point; one
-            // feature = snap to it; several = picker (aerodromes first,
-            // exact tapped position last).
-            const raw = { lng: lngLat[0], lat: lngLat[1] }
-            const real = buildSnapCandidates(hits)
-            if (real.length === 0 && onPlanEmptyTap) {
-              onPlanEmptyTap(raw)
-              return
-            }
-            if (real.length <= 1) {
-              onPlanTap?.(real[0]?.waypoint ?? raw)
-              return
-            }
-            const candidates = sortSnapCandidates([...real, { kind: 'PT', waypoint: raw }], raw)
-            if (!onPlanCandidates) {
-              onPlanTap?.(candidates[0]?.waypoint ?? raw)
-              return
-            }
-            onPlanCandidates(candidates, point)
+            // The order is the tested resolvePlanTap: the route's end
+            // first (tapping it again stops extending), then one of the
+            // route's own points — both legs end there, so the 22 px
+            // leg-hit line always catches such taps too, and it used to
+            // insert a new waypoint right beside the point tapped — then a
+            // leg (inserts into it), then snap/append/picker/hint.
+            const d = resolvePlanTap({
+              tappedPointIndices: ptHits.map(f => (typeof f.properties?.wpIndex === 'number' ? f.properties.wpIndex : undefined)),
+              waypointCount: waypoints.length,
+              legHitIndex: typeof legHits[0]?.properties?.legIndex === 'number' ? legHits[0].properties.legIndex as number : null,
+              candidates: buildSnapCandidates(hits),
+              raw: { lng: lngLat[0], lat: lngLat[1] },
+              canStop: !!onRouteEndTap,
+              canSelect: !!onWaypointPress,
+              canInsertLeg: !!onLegTap,
+              canHint: !!onPlanEmptyTap,
+              canPick: !!onPlanCandidates,
+            })
+            if (d.action === 'stop') { onRouteEndTap?.(); return }
+            if (d.action === 'select') { pressRoutePoint(d.wpIndex, [point[0], point[1]]); return }
+            if (d.action === 'insertLeg') { onLegTap?.(d.legIndex, { lat: lngLat[1], lng: lngLat[0] }); return }
+            if (d.action === 'hint') { onPlanEmptyTap?.({ lng: lngLat[0], lat: lngLat[1] }); return }
+            if (d.action === 'append') { onPlanTap?.(d.wp); return }
+            onPlanCandidates?.(d.candidates, point)
           })
           .catch(() => onPlanTap?.({ lng: lngLat[0], lat: lngLat[1] }))
         return
@@ -4455,7 +4447,7 @@ export const AviationMap = React.memo(function AviationMap({
         dispatchFeatures([...cluster, ...shown, ...rest])
       }).catch(() => dispatchFeatures(fromPress))
     },
-    [detailsData, flyingActive, onFeatureTap, onLegTap, planningMode, onPlanTap, onPlanCandidates, onPlanEmptyTap, onWaypointMove, onWaypointRemove, onRouteEndTap, onWaypointPress, onLegPress, onRouteMiss, waypoints, rulerMode, rulerPoints, onRulerTap, abandonStaleDrag],
+    [detailsData, flyingActive, onFeatureTap, onLegTap, planningMode, onPlanTap, onPlanCandidates, onPlanEmptyTap, onWaypointMove, onWaypointRemove, onRouteEndTap, onWaypointPress, onLegPress, onRouteMiss, waypoints, rulerMode, rulerPoints, onRulerTap, abandonStaleDrag, pressRoutePoint],
   )
 
   const handleMapLongPress = useCallback(
