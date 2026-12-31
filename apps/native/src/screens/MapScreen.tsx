@@ -61,7 +61,7 @@ import { useAviationAutoSave } from '../hooks/useAviationAutoSave'
 import { useRouteTerrainSave } from '../hooks/useRouteTerrainSave'
 import { airacNoticeText } from '@open-vfr/shared/deviceAviationData'
 import { OfflineStatusBanner } from '../components/OfflineStatusBanner'
-import { scopeSets, countriesNearView, retainRecentCountries, capMapCountries, approxViewBounds } from '@open-vfr/shared/countryScope'
+import { scopeSets, countriesInView, viewCenterCountry, retainRecentCountries, capMapCountries, approxViewBounds } from '@open-vfr/shared/countryScope'
 import { setFlightActive } from '../utils/flightActive'
 import { nextPlaceName } from '../utils/places'
 import type { NotamItem } from '@open-vfr/shared/fetchNotam'
@@ -933,11 +933,19 @@ function MapScreenForCountry() {
     // flight cannot take airspace and obstacles away. Set before the active set: the cache pruning reads both.
     setSafetyCountries(safety)
     setActiveCountries(scope)
-    const r = retainRecentCountries(mountedSeenRef.current, [...new Set([...scope, ...countriesNearView(served, view, zoom)])], Date.now())
+    // Mount rendered per-country map sources (basemap, landuse, relief, contours, display tiles) ONLY for countries
+    // whose real outlines overlap the current viewport (+ 15 km margin), NOT loose bounding boxes or every
+    // route/safety country: aviation alerts and offline safety still use `safety` / `scope` above, while keeping
+    // unviewed border countries unmounted cuts Mali GPU overdraw 2-4x and RAM ~50%.
+    const viewNear = view
+      ? countriesInView(served, view, zoom, 15)
+      : (served.includes(homeCountry()) ? [homeCountry()] : served.slice(0, 1))
+    const viewList = viewNear.length > 0 ? viewNear : (served.includes(homeCountry()) ? [homeCountry()] : [])
+    const r = retainRecentCountries(mountedSeenRef.current, viewList, Date.now(), 20_000)
     mountedSeenRef.current = r.lastSeen
-    // This list also decides the basemap, relief and contour sources (mounted by view): capped by device memory, the
-    // safety countries always in, the others nearest to the view first.
-    const mounted = capMapCountries(r.countries, safety, view, isLowMemoryDevice() ? 2 : 6)
+    // Always keep the country containing the viewport centre, plus at most 1 nearest visible neighbour (strict cap 2).
+    const centre = viewCenterCountry(served, view)
+    const mounted = capMapCountries(r.countries, centre ? [centre] : [], view, 2)
     setMountedCountries(prev => (prev.join(',') === mounted.join(',') ? prev : mounted))
   }, [scopePosLat, scopePosLng])
   // drops countries left a while ago even when the camera does not move

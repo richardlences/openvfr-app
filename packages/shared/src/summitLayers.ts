@@ -33,10 +33,10 @@ export const SUMMIT_ZOOM_FILTER: unknown[] = [
     'any',
     ['!', ['has', 'sort']],
     ['>=', ['zoom'], 12],
-    ['all', ['>=', ['zoom'], 11], ['<=', SUMMIT_SORT, -600]],
-    ['all', ['>=', ['zoom'], 10], ['<=', SUMMIT_SORT, -900]],
-    ['all', ['>=', ['zoom'], 9], ['<=', SUMMIT_SORT, -1200]],
-    ['<=', SUMMIT_SORT, -1500],
+    ['all', ['>=', ['zoom'], 11], ['<=', SUMMIT_SORT, -850]],
+    ['all', ['>=', ['zoom'], 10], ['<=', SUMMIT_SORT, -1200]],
+    ['all', ['>=', ['zoom'], 9], ['<=', SUMMIT_SORT, -1500]],
+    ['<=', SUMMIT_SORT, -1800],
   ],
 ]
 
@@ -54,16 +54,16 @@ export function summitLayers(units: Pick<Units, 'distance'>, visible: boolean): 
     },
     {
       // the chart sign of a pass
-      id: SUMMIT_LAYER_IDS[1], type: 'symbol', minzoom: 9, filter: ['==', ['get', 'kind'], 'pass'],
-      layout: { visibility, 'text-field': ')(', 'text-font': font, 'text-size': 13, 'text-allow-overlap': true, 'text-ignore-placement': true },
+      id: SUMMIT_LAYER_IDS[1], type: 'symbol', minzoom: 11, filter: ['==', ['get', 'kind'], 'pass'],
+      layout: { visibility, 'text-field': ')(', 'text-font': font, 'text-size': 13, 'text-allow-overlap': false, 'text-ignore-placement': false },
       paint: { 'text-color': SUMMIT_COLORS.mark, 'text-halo-color': SUMMIT_COLORS.halo, 'text-halo-width': 1.4 },
     },
     {
       id: SUMMIT_LAYER_IDS[2], type: 'symbol', minzoom: 8, filter: SUMMIT_ZOOM_FILTER,
       layout: {
         visibility, 'text-field': summitText(units), 'text-font': font, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 9.5, 12, 11.5],
-        // Single anchor instead of 4-way variable-anchor: 4x less collision placement work on dense mountain tiles.
-        'text-anchor': 'top', 'text-offset': [0, 0.35], 'text-justify': 'center', 'text-max-width': 9,
+        // Single anchor + wider padding: 4x less collision placement work on dense unthinned mountain tiles.
+        'text-anchor': 'top', 'text-offset': [0, 0.35], 'text-justify': 'center', 'text-max-width': 9, 'text-padding': 6,
         'symbol-sort-key': ['get', 'sort'],
       },
       paint: { 'text-color': SUMMIT_COLORS.text, 'text-halo-color': SUMMIT_COLORS.halo, 'text-halo-width': 1.4 },

@@ -76,10 +76,57 @@ const ENGLISH_NAME_LAYERS = new Set(['places_country', 'places_region', 'water_l
 const NO_NAME_LAYERS = new Set(['roads_shields', 'roads_oneway', 'address_label'])
 
 const VILLAGE_KINDS = ['village', 'hamlet']
-// Stopgap while regional *-basemap.pmtiles z7-z8 tiles carry unsimplified landuse polygons (73k-94k vertex cmds/tile):
-// skip earcut triangulation of these layers below z9. Town fills (`builtup-fill`) remain visible from z7.
-const DENSE_LANDUSE_MINZOOM = 9
-const DENSE_LANDUSE_LAYERS = new Set(['landuse_park', 'landuse_urban_green', 'landuse_hospital', 'landuse_school'])
+// Non-VFR street-map clutter omitted from the per-country basemap stack to cut Mali GPU draw calls ~3x:
+// - all 10 road tunnel layers and all 10 road bridge layers (merged into continuous roads_highway / roads_major /
+//   roads_minor / roads_other by stripping !has is_tunnel / !has is_bridge from their filters);
+// - redundant road casing layers (keep only roads_highway_casing_early across all zooms for motorway legibility);
+// - street/indoor POIs (generic cafes/shops/toilets -- our own golf-label reads pois directly), addresses, piers,
+//   zoos, beaches, pedestrian plazas, streams, one-way arrows, minor street labels, and Protomaps runways/aerodromes
+//   (OFM runways and OSM aeroways already draw these).
+export const DROPPED_THEME_LAYERS = new Set([
+  'background',
+  'roads_tunnels_other_casing', 'roads_tunnels_minor_casing', 'roads_tunnels_link_casing',
+  'roads_tunnels_major_casing', 'roads_tunnels_highway_casing',
+  'roads_tunnels_other', 'roads_tunnels_minor', 'roads_tunnels_link',
+  'roads_tunnels_major', 'roads_tunnels_highway',
+  'roads_bridges_other_casing', 'roads_bridges_link_casing', 'roads_bridges_minor_casing',
+  'roads_bridges_major_casing', 'roads_bridges_highway_casing',
+  'roads_bridges_other', 'roads_bridges_minor', 'roads_bridges_link',
+  'roads_bridges_major', 'roads_bridges_highway',
+  'roads_minor_casing', 'roads_minor_service_casing', 'roads_link_casing',
+  'roads_major_casing_early', 'roads_major_casing_late', 'roads_highway_casing_late',
+  'roads_runway', 'roads_taxiway', 'roads_pier', 'roads_oneway', 'roads_labels_minor',
+  'landuse_runway', 'landuse_aerodrome', 'landuse_zoo', 'landuse_pier', 'landuse_pedestrian', 'landuse_beach',
+  'address_label', 'pois', 'water_stream', 'water_waterway_label', 'earth_label_islands', 'places_subplace',
+])
+// Explicit minzoom gates so MapLibre skips zero-width / microscopic street detail passes at aviation zooms:
+const THEME_MINZOOM: Record<string, number> = {
+  // Stopgap while regional *-basemap.pmtiles z7-z8 tiles carry unsimplified landuse polygons (73k-94k vertex cmds/tile):
+  // skip earcut triangulation of these layers below z9. Town fills (`builtup-fill`) remain visible from z7.
+  landuse_park: 9,
+  landuse_urban_green: 9,
+  landuse_hospital: 9,
+  landuse_school: 9,
+  landuse_industrial: 9,
+  water_label_lakes: 10,
+  roads_shields: 11,
+  roads_minor: 11,
+  buildings: 13,
+  roads_link: 13,
+  roads_minor_service: 13,
+  roads_other: 14,
+}
+const CONTINUOUS_ROAD_LAYERS = new Set(['roads_highway_casing_early', 'roads_highway', 'roads_major', 'roads_minor', 'roads_other'])
+function stripBridgeTunnelClauses(filter: unknown): unknown {
+  if (!Array.isArray(filter) || filter[0] !== 'all') return filter
+  const kept = filter.filter((item, idx) => {
+    if (idx === 0) return true
+    if (Array.isArray(item) && item[0] === '!has' && (item[1] === 'is_tunnel' || item[1] === 'is_bridge')) return false
+    if (Array.isArray(item) && item[0] === '!' && Array.isArray(item[1]) && item[1][0] === 'has' && (item[1][1] === 'is_tunnel' || item[1][1] === 'is_bridge')) return false
+    return true
+  })
+  return kept.length === 2 ? kept[1] : kept
+}
 const MAIN_RAIL: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'rail'],
   ['!', ['in', ['get', 'kind_detail'], ['literal', ['funicular', 'light_rail', 'monorail', 'narrow_gauge', 'subway', 'tram']]]]]
 
@@ -105,30 +152,46 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
   const fonts = themeAll.map((l) => l.layout?.['text-font'] as string[] | undefined).filter((f): f is string[] => Array.isArray(f))
   const labelFont = fonts.find((f) => f.some((x) => /Regular/.test(x))) ?? fonts[0]
   const theme = themeAll
-    // one background for all countries (the overview's, drawn under everything)
-    .filter((l) => l.id !== 'background')
+    // one background for all countries (the overview's, drawn under everything) + prune non-VFR street clutter
+    .filter((l) => !DROPPED_THEME_LAYERS.has(l.id))
     .map((l): AnyLayer => {
       let layer: AnyLayer = { ...l, id: `${l.id}${sfx}` }
+      if (CONTINUOUS_ROAD_LAYERS.has(l.id)) {
+        layer = { ...layer, filter: stripBridgeTunnelClauses(layer.filter) } as AnyLayer
+        if (l.id === 'roads_highway_casing_early') {
+          const { maxzoom: _mz, ...rest } = layer
+          layer = rest as AnyLayer
+        }
+      }
+      if (l.type === 'fill') {
+        // Disable fill-antialias (saves an entire translucent GL_LINES perimeter draw pass over every polygon vertex
+        // on mobile GPUs -- 100k+ forest/farmland/residential vertices per tile).
+        layer = { ...layer, paint: { ...(layer.paint ?? {}), 'fill-antialias': false } } as AnyLayer
+      }
       if (l.id === 'landuse_park') {
         // golf courses in their own lighter, yellower green (the theme paints them like parks and forest): a distinct
         // pattern from the air, outlined and named by the golf-* layers below
-        const paint = l.paint ?? {}
+        const paint = layer.paint ?? {}
         layer = { ...layer, paint: { ...paint, 'fill-color': ['case', ['==', ['get', 'kind'], 'golf_course'], GOLF_GREEN, paint['fill-color']] } } as AnyLayer
       }
-      if (DENSE_LANDUSE_LAYERS.has(l.id)) {
-        layer = { ...layer, minzoom: Math.max(layer.minzoom ?? 0, DENSE_LANDUSE_MINZOOM) } as AnyLayer
+      const gate = THEME_MINZOOM[l.id]
+      if (gate != null) {
+        layer = { ...layer, minzoom: Math.max(layer.minzoom ?? 0, gate) } as AnyLayer
       }
       if (l.id === 'landcover') {
-        const paint = l.paint ?? {}
+        const paint = layer.paint ?? {}
         const color = paint['fill-color'] as unknown[]
         layer = {
           ...layer,
+          minzoom: Math.max(layer.minzoom ?? 0, 7),
           paint: {
             ...paint,
             'fill-color': Array.isArray(color)
               ? color.map((v, i) => (color[i - 1] === 'farmland' ? FARMLAND_CREAM : v))
               : color,
-            'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 0.85],
+            // Opaque fill-opacity=1 lets MapLibre render landcover in RenderPass::Opaque with early-Z depth culling
+            // instead of shading every pixel twice in RenderPass::Translucent.
+            'fill-opacity': 1,
           },
         } as AnyLayer
       }
@@ -160,14 +223,14 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
     if (UNDER_TOWN.has(base)) continue  // emitted before the town fill below
     if (base === 'landuse_park') {
       out.push(...underTown)
-      // towns BELOW forest/park: forest between estates stays green
+      // towns BELOW forest/park: forest between estates stays green. Opaque + no fill-antialias for RenderPass::Opaque.
       out.push(
         { id: `builtup-fill${sfx}`, type: 'fill', source: src, 'source-layer': 'landuse',
           filter: ['==', ['get', 'kind'], 'residential'],
-          paint: { 'fill-color': TOWN_YELLOW, 'fill-opacity': 0.9 } } as AnyLayer,
-        { id: `builtup-edge${sfx}`, type: 'line', source: src, 'source-layer': 'landuse', minzoom: 9,
+          paint: { 'fill-color': TOWN_YELLOW, 'fill-opacity': 1, 'fill-antialias': false } } as AnyLayer,
+        { id: `builtup-edge${sfx}`, type: 'line', source: src, 'source-layer': 'landuse', minzoom: 10,
           filter: ['==', ['get', 'kind'], 'residential'],
-          paint: { 'line-color': TOWN_EDGE, 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 13, 1.2] } } as AnyLayer,
+          paint: { 'line-color': TOWN_EDGE, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 13, 1.2] } } as AnyLayer,
       )
     }
     if (base === 'buildings' && landuse) {
@@ -258,10 +321,10 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
           layout: { 'text-field': ['get', 'name'], 'text-font': labelFont, 'text-size': 11, 'text-max-width': 8 },
           paint: { 'text-color': '#3d6b2c', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } } as AnyLayer] : []),
         ...VILLAGE_KINDS.map((kd, i) => ({
-          id: `village-circle-${kd}${sfx}`, type: 'circle', source: src, 'source-layer': 'places', minzoom: i === 0 ? 9 : 11,
+          id: `village-circle-${kd}${sfx}`, type: 'circle', source: src, 'source-layer': 'places', minzoom: i === 0 ? 10 : 11,
           filter: ['all', ['==', ['get', 'kind'], 'locality'], ['==', ['get', 'kind_detail'], kd]],
           paint: {
-            'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, i === 0 ? 2.5 : 1.6, 13, i === 0 ? 4.5 : 3],
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, i === 0 ? 2.5 : 1.6, 13, i === 0 ? 4.5 : 3],
             'circle-color': TOWN_YELLOW, 'circle-stroke-color': '#9a6a10', 'circle-stroke-width': 1,
           } } as AnyLayer)),
       )
@@ -274,18 +337,18 @@ export function basemapStack(cc: string, opts: StackOptions = {}): AnyLayer[] {
       // Quarries / open-pit mines (landuse kind quarry, from our profile): light grey-beige with a darker edge, from z9
       out.push(
         { id: `quarry-fill${sfx}`, type: 'fill', source: src, 'source-layer': 'landuse', minzoom: 9,
-          filter: ['==', ['get', 'kind'], 'quarry'], paint: { 'fill-color': QUARRY_FILL, 'fill-opacity': 0.9 } } as AnyLayer,
+          filter: ['==', ['get', 'kind'], 'quarry'], paint: { 'fill-color': QUARRY_FILL, 'fill-opacity': 1, 'fill-antialias': false } } as AnyLayer,
         { id: `quarry-outline${sfx}`, type: 'line', source: src, 'source-layer': 'landuse', minzoom: 11,
           filter: ['==', ['get', 'kind'], 'quarry'],
           paint: { 'line-color': QUARRY_EDGE, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 14, 1.2], 'line-dasharray': [3, 1.5] } } as AnyLayer,
       )
     }
     if (base === 'places_locality') {
-      const { 'text-variable-anchor': _va, 'text-radial-offset': _ro, ...restLayout } = (l.layout ?? {}) as Record<string, unknown>
+      const { 'text-variable-anchor': _va, 'text-radial-offset': _ro, 'icon-image': _ii, 'icon-size': _is, 'icon-padding': _ip, ...restLayout } = (l.layout ?? {}) as Record<string, unknown>
       out.push({
         ...l,
         id: `places_village${sfx}`,
-        minzoom: 9,
+        minzoom: 10,
         filter: ['all', ['==', ['get', 'kind'], 'locality'], ['in', ['get', 'kind_detail'], ['literal', VILLAGE_KINDS]]],
         // Single fixed anchor: prevents duplicate village labels across overlapping country basemap tiles
         // (e.g. "Badín • Badín") and cuts label collision work ~4x.

@@ -99,6 +99,40 @@ function routePointCountries(route: readonly { lat: number; lng: number }[], ser
 }
 
 /**
+ * Served countries actually overlapping the viewport using real country outlines (3x3 sample grid with `marginKm`
+ * buffer) rather than loose rectangular bounding boxes -- prevents neighbouring countries whose bbox overlaps central
+ * areas (e.g. CZ/HU bboxes over central SK) from mounting redundant basemaps and tile sources.
+ * Falls back to `countriesNearView` when no outline lies within `marginKm` (e.g. offshore/wide zoom).
+ */
+export function countriesInView(
+  served: readonly string[], view: LonLatBounds | null | undefined, zoom: number | undefined, marginKm = 15,
+): string[] {
+  if (!view || (zoom ?? 0) < MIN_VIEW_ZOOM) return []
+  const servedSet = new Set(served.map((c) => c.toLowerCase()))
+  const [w, s, e, n] = view
+  const lons = [w, (w + e) / 2, e]
+  const lats = [s, (s + n) / 2, n]
+  const found = new Set<string>()
+  for (const lat of lats) {
+    for (const lng of lons) {
+      for (const cc of countriesWithin(lat, lng, marginKm)) {
+        if (servedSet.has(cc)) found.add(cc)
+      }
+    }
+  }
+  if (found.size > 0) return [...found].sort()
+  return countriesNearView(served, view, zoom, 0.1)
+}
+
+/** Served country containing the centre of `view` (or null). */
+export function viewCenterCountry(served: readonly string[], view: LonLatBounds | null | undefined): string | null {
+  if (!view) return null
+  const cc = countryAt((view[1] + view[3]) / 2, (view[0] + view[2]) / 2)
+  if (!cc) return null
+  return served.some((s) => s.toLowerCase() === cc) ? cc : null
+}
+
+/**
  * Served countries whose box lies within `margin` degrees of the view (only from MIN_VIEW_ZOOM, like the map scope), sorted:
  * candidates for prefetching their files before they enter the scope.
  */

@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { countriesInScope, countriesForPoint, countriesNearView, routeOfflineGaps, retainRecentCountries, capMapCountries, approxViewBounds, trackCountries, groundSourcesWanted } from './countryScope'
+import { countriesInScope, countriesInView, viewCenterCountry, countriesForPoint, countriesNearView, routeOfflineGaps, retainRecentCountries, capMapCountries, approxViewBounds, trackCountries, groundSourcesWanted } from './countryScope'
 
 const served = ['se', 'dk', 'de', 'at']
 
@@ -124,4 +124,13 @@ test('groundSourcesWanted: off in an overview, on from zoom 6.2, off again below
   expect(groundSourcesWanted(5.9, true)).toBe(true)
   expect(groundSourcesWanted(5.6, true)).toBe(false)
   expect(groundSourcesWanted(12, false)).toBe(true)
+})
+
+test('countriesInView: central Slovakia z10 returns only sk (not cz/hu whose loose bboxes overlap it)', () => {
+  const ce = ['at', 'cz', 'hu', 'sk']
+  const skView = approxViewBounds({ lat: 48.66, lng: 19.12 }, 10, 600, 1000)
+  expect(countriesInView(ce, skView, 10, 15)).toEqual(['sk'])
+  expect(viewCenterCountry(ce, skView)).toBe('sk')
+  const borderView = approxViewBounds({ lat: 48.17, lng: 17.21 }, 10, 600, 1000)
+  expect(countriesInView(ce, borderView, 10, 15)).toEqual(expect.arrayContaining(['at', 'sk']))
 })

@@ -55,7 +55,7 @@ describe('terrainSlotLayers', () => {
     const ids = basemapSlotLayers().map((l) => l.id), at = (id: string) => ids.indexOf(`slot:${id}`)
     expect(ids.slice(at('hillshade'), at('buildings') + 1)).toEqual(['slot:hillshade', 'slot:terrain-color', 'slot:hillshade-water-cover', 'slot:buildings'])
     expect(at('hillshade')).toBeGreaterThan(Math.max(at('landuse-fill'), at('water'), at('landcover')))
-    expect(at('hillshade-water-cover')).toBeLessThan(Math.min(at('roads_highway'), at('roads_bridges_highway'), at('rail-dash')))
+    expect(at('hillshade-water-cover')).toBeLessThan(Math.min(at('roads_highway'), at('rail-dash')))
     expect(terrainSlotLayers({ relief: false }).map((l) => l.id)).toEqual(['slot:contour'])
     expect(terrainSlotLayers({ relief: true }).map((l) => l.id)).toEqual(['slot:hillshade', 'slot:terrain-color', 'slot:hillshade-water-cover', 'slot:contour'])
   })
@@ -109,13 +109,24 @@ describe('quarries', () => {
   })
 })
 
-describe('dense landuse stopgap and single-anchor place labels', () => {
+describe('dense landuse stopgap, lean VFR basemap, and single-anchor place labels', () => {
   const stack = basemapStack('sk', { landuse: false, pylons: true })
-  it('gates heavy landuse fill layers at z9 while keeping builtup-fill visible below z9', () => {
-    for (const base of ['landuse_park', 'landuse_urban_green', 'landuse_hospital', 'landuse_school']) {
+  it('gates heavy landuse and street detail layers while keeping builtup-fill visible below z9', () => {
+    for (const base of ['landuse_park', 'landuse_urban_green', 'landuse_hospital', 'landuse_school', 'landuse_industrial']) {
       expect(stack.find((l) => l.id === `${base}@sk`)?.minzoom).toBe(9)
     }
+    expect(stack.find((l) => l.id === 'buildings@sk')?.minzoom).toBe(13)
+    expect(stack.find((l) => l.id === 'roads_minor@sk')?.minzoom).toBe(11)
     expect(stack.find((l) => l.id === 'builtup-fill@sk')?.minzoom).toBeUndefined()
+  })
+  it('drops bridge/tunnel/street-clutter layers and keeps highways continuous without bridge/tunnel exclusions', () => {
+    const ids = new Set(stack.map((l) => l.id))
+    for (const dropped of ['roads_bridges_highway@sk', 'roads_tunnels_highway@sk', 'pois@sk', 'address_label@sk']) {
+      expect(ids.has(dropped)).toBe(false)
+    }
+    const hwy = stack.find((l) => l.id === 'roads_highway@sk')!
+    expect(JSON.stringify(hwy.filter)).not.toContain('is_bridge')
+    expect(JSON.stringify(hwy.filter)).not.toContain('is_tunnel')
   })
   it('uses a single anchor on places_locality and places_village so overlapping country tiles deduplicate', () => {
     for (const id of ['places_locality@sk', 'places_village@sk']) {

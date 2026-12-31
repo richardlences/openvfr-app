@@ -85,7 +85,6 @@ import { theme, useScaledTheme, useThemedStyles, type ScaledTheme } from '../sty
 import { OFFLINE_ASSETS, resolveUri, resolveFileUri, localMaxzoom, isStored } from '../utils/offlineCache'
 import { countryArchiveFile, countryDisplayTilesFile, countryTerrainFile, getServedCountries, type CountryDisplayTiles, type CountryArchive } from '@open-vfr/shared/countryData'
 import { airspaceDedupeFilters } from '@open-vfr/shared/airspaceTileDedupe'
-import { useSafetyCountries } from '../hooks/useCountries'
 import { groundSourcesWanted, countriesForPoint } from '@open-vfr/shared/countryScope'
 import { EUROPEAN_REGIONS } from '@open-vfr/shared/regions'
 
@@ -897,20 +896,42 @@ function withFilter(base: unknown, extra: unknown[]): unknown[] {
  *  hidden (visibility none, not unmounted) when its base id is switched off (BASEMAP_TOGGLE_LAYERS). */
 const StackLayer = React.memo(function StackLayer({ spec, off }: { spec: AnyLayer; off: boolean }) {
   const props = useMemo(
-    () => (off ? { ...spec, layout: { ...(spec.layout ?? {}), visibility: 'none' } } : spec),
+    () => ({ ...spec, layout: { ...(spec.layout ?? {}), visibility: off ? 'none' : 'visible' } }),
     [spec, off],
   )
   const beforeId = useMemo(() => stackSlotId(spec.id), [spec.id])
   return <Layer {...(props as unknown as React.ComponentProps<typeof Layer>)} beforeId={beforeId} />
 })
 
-const LANDUSE_FILLS = [
-  { k: 'farmland',    kind: 'farmland',    col: FARMLAND_CREAM },
-  { k: 'residential', kind: 'residential', col: 'rgba(230,230,230,0.8)' },
-  { k: 'commercial',  kind: 'commercial',  col: 'rgba(222,220,230,0.8)' },
-  { k: 'industrial',  kind: 'industrial',  col: 'rgba(209,221,225,0.8)' },
-  { k: 'wetland',     kind: 'wetland',     col: 'rgba(188,220,235,0.8)' },
+// Single-pass opaque landuse fill (1 draw pass per country in RenderPass::Opaque, no translucent GL_LINES).
+// Excludes `residential` because basemap `builtup-fill` already draws towns in yellow below forest.
+const LANDUSE_KINDS = ['farmland', 'commercial', 'industrial', 'wetland'] as const
+const LANDUSE_FILL_FILTER = ['in', ['get', 'kind'], ['literal', [...LANDUSE_KINDS]]] as const
+const LANDUSE_FILL_COLOR = [
+  'match', ['get', 'kind'],
+  'farmland', FARMLAND_CREAM,
+  'commercial', '#dfdde5',
+  'industrial', '#d3dde1',
+  'wetland', '#c0dce8',
+  '#e2dfda',
+] as const
+
+// Ungrouped regional landmark archives (no `n15` property, e.g. sk-landmarks.geojson with 12,178 churches) otherwise
+// dump all 14k+ symbols onto the map at z10. Tier ungrouped files by visual prominence while leaving grouped archives intact.
+const NATIVE_LANDMARK_SYMBOL_FILTER: unknown[] = [
+  'all',
+  LANDMARK_SYMBOL_FILTER,
+  [
+    'any',
+    ['has', 'n15'],
+    ['>=', ['zoom'], 12],
+    ['>=', ['to-number', ['get', 'height_m'], 0], 60],
+    ['in', ['get', 'kind'], ['literal', ['lighthouse', 'water_tower', 'windmill']]],
+    ['all', ['>=', ['zoom'], 11], ['in', ['get', 'kind'], ['literal', ['mast', 'chimney']]]],
+  ],
 ]
+// MapLibre symbol-sort-key gives LOWER numbers HIGHER priority during collision placement.
+const NATIVE_LANDMARK_SORT_KEY: unknown[] = ['*', -1, LANDMARK_SORT_KEY]
 
 /** Cached style -- a stable reference prevents MapLibre style reloads on every re-render. It holds only the overview
  *  and the slot placeholders (the countries' basemaps are components, so mounting one never reloads the style); rebuilt
@@ -1958,23 +1979,25 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         'text-field': ['get', 'name'],
         'text-font': ['Noto Sans Regular'],
         'text-size': ['interpolate', ['linear'], ['zoom'], 13, 9, 16, 11],
-        'text-variable-anchor': LABEL_ANCHORS,
-        'text-radial-offset': 1.3, // clear of the landmark's own picture, which gets its place first
-        'text-justify': 'auto',
+        'text-anchor': 'top',
+        'text-offset': [0, 1.1],
+        'text-justify': 'center',
         'text-optional': true,
       },
       paint: { 'text-color': lk.col, 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.5 },
     })),
     {
       id: 'landmarks-circle', type: 'symbol', minzoom: 8,
-      filter: LANDMARK_SYMBOL_FILTER,
+      filter: NATIVE_LANDMARK_SYMBOL_FILTER,
       layout: {
         visibility: showLandmarks ? 'visible' : 'none',
         'icon-image': LANDMARK_ICON_IMAGE,
-        'symbol-sort-key': LANDMARK_SORT_KEY,
+        'symbol-sort-key': NATIVE_LANDMARK_SORT_KEY,
         'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.25, 10, 0.3, 14, 0.4, 16, 0.5],   // half of web's: these images are at pixelRatio 1
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
+        // Allow MapLibre collision placement so dense ungrouped clusters (thousands of churches) don't stack hundreds of PNGs per frame.
+        'icon-allow-overlap': false,
+        'icon-ignore-placement': false,
+        'icon-padding': [4, 4, 4, 4],
       },
     },
     // How many a symbol stands for (see pointSymbolStyle).
@@ -1996,10 +2019,9 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         'text-field': obstacleMapLabel(distanceUnit === 'km' ? 'm' : 'ft'),
         'symbol-sort-key': OBSTACLE_LABEL_SORT_KEY,
         'text-size': 11,
-        // beside the picture (which gets its place first), on the first side with room
-        'text-variable-anchor': ['top', 'bottom', 'right', 'left'],
-        'text-radial-offset': 1.3,
-        'text-justify': 'auto',
+        'text-anchor': 'top',
+        'text-offset': [0, 1.0],
+        'text-justify': 'center',
         'text-font': ['Noto Sans Regular'],
       },
       paint: { 'text-color': OBSTACLE_COLORS.label, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
@@ -2038,13 +2060,11 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   ]), [showObstacles, distanceUnit, hazard])
   const airspaceLayers = React.useMemo<LayerProps[]>(() => {
     const cf = ['<=', ['get', 'lower_ft'], airspaceCeilingFt]
-    const mk = (classExpr: unknown[]) => ['all', cf, classExpr] as unknown[]
     const isDanger = DANGER_FILTER
-    const fZones = mk(['in', ['get', 'type'], ['literal', [...ZONE_TYPES]]])
-    const fRestricted = mk(RESTRICTED_FILTER)   // R, TRA, TSA and danger areas
-    const fRed = mk(['any', ['==', ['get', 'class'], 'R'], isDanger])
-    const fActivity = mk(['in', ['get', 'class'], ['literal', ['GLDR', 'MODEL', 'PARA', 'NRA', 'LFA']]])
-    const sub = (f: unknown[], c: string) => ['all', f, ['==', ['get', 'class'], c]]
+    const fZones = ['in', ['get', 'type'], ['literal', [...ZONE_TYPES]]] as unknown[]
+    const fRestricted = RESTRICTED_FILTER as unknown[]
+    const fActivity = ['in', ['get', 'class'], ['literal', ['GLDR', 'MODEL', 'PARA', 'NRA', 'LFA']]] as unknown[]
+    const sub = (f: unknown[], c: string): unknown[] => ['all', f, ['==', ['get', 'class'], c]]
     type AsParams = { inset: { w: number; off: number; op: number }; bdr: { w: number; dash?: number[] }; label: { size: number; field: unknown } }
     const AS_PARAMS: Record<'ctr' | 'tma' | 'g' | 'r' | 'dng' | 'act', AsParams> = {
       ctr: { inset: { w: 6, off: 3,   op: 0.22 }, bdr: { w: 1.5, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_LABEL_TEXT_FIELD } },
@@ -2054,63 +2074,120 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
       dng: { inset: { w: RESTRICTED_INSET.width, off: RESTRICTED_INSET.offset, op: RESTRICTED_INSET.opacity }, bdr: { w: 1.8, dash: [4, 3] }, label: { size: 10, field: AIRSPACE_RESTRICTED_LABEL_TEXT_FIELD } },
       act: { inset: { w: 5, off: 2.5, op: 0.16 }, bdr: { w: 1.0, dash: [3, 2] }, label: { size: 9,  field: AIRSPACE_LABEL_TEXT_FIELD } },
     }
-    // Controlled airspace (ICAO classes A-F, plus one 'unknown class' set for areas whose
-    // source had no class: class = type, CTR/TMA/CTA) x kind (CTR / TMA+CTA): one
-    // static-colour layer set each. Class G is never drawn; RMZ/ATZ/TMZ have the 'g'
-    // zone variant, danger areas the red restricted variants.
-    // TMA/CTA first, CTR last: later layers draw on top, and CTR edges often share
-    // a boundary with TMA/CTA limits, so the magenta CTR border must not be buried.
-    const controlledVariants = (['tma', 'ctr'] as const).flatMap((kind) =>
+    type Variant = { k: string; cond: unknown[]; col: string; fill?: string; kind?: 'ctr' | 'tma'; band?: number; width?: number; show: boolean; p: AsParams }
+    const controlledVariants: Variant[] = (['tma', 'ctr'] as const).flatMap((kind) =>
       [...CONTROLLED_CLASSES, 'unknown' as const].map((cls) => {
         const kindType = kind === 'ctr' ? 'CTR' : 'TMA'
         const st = cls === 'unknown' ? controlledStyleUnknown(kindType) : controlledStyle(cls, kindType)
         return {
           k: `${cls.toLowerCase()}-${kind}`,
-          f: ['all', mk(cls === 'unknown' ? CLASSLESS_CONTROLLED_FILTER : ['==', ['get', 'class'], cls]), controlledKindFilter(kind)] as unknown[],
+          cond: ['all', cls === 'unknown' ? CLASSLESS_CONTROLLED_FILTER : ['==', ['get', 'class'], cls], controlledKindFilter(kind)] as unknown[],
           col: st.border, fill: st.mapFill, kind, band: st.band, width: st.width,
           show: kind === 'ctr' ? showClassCtr : showClassCtma,
           p: AS_PARAMS[kind],
         }
       }))
-    const asVariants: { k: string; f: unknown[]; col: string; fill?: string; kind?: 'ctr' | 'tma'; band?: number; width?: number; show: boolean; p: AsParams }[] = [
+    const asVariants: Variant[] = [
       ...controlledVariants,
-      { k: 'g', f: fZones, col: AC.gBorder, fill: 'rgba(120, 120, 120, 0.01)', show: showClassG, p: AS_PARAMS.g },
-      { k: 'r',     f: sub(fRestricted, 'R'),                   col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.r },
-      { k: 'dng',   f: mk(isDanger),                            col: AC.rBorder,     show: showRestricted, p: AS_PARAMS.dng },
-      { k: 'tra',   f: sub(fRestricted, 'TRA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
-      // TSA (temporary segregated area): drawn exactly like a TRA, under the same switch; its label adds "TSA"
-      { k: 'tsa',   f: sub(fRestricted, 'TSA'),                 col: AC.traBorder,   show: showRestricted, p: AS_PARAMS.r },
-      { k: 'gldr',  f: sub(fActivity, 'GLDR'),                  col: AC.gldrBorder,  show: showGlider,     p: AS_PARAMS.act },
-      { k: 'para',  f: sub(fActivity, 'PARA'),                  col: AC.paraBorder,  show: showPara !== false, p: AS_PARAMS.act },
-      { k: 'model', f: sub(fActivity, 'MODEL'),                 col: AC.modelBorder, show: showModel,      p: AS_PARAMS.act },
-      { k: 'nra',   f: sub(fActivity, 'NRA'),                   col: AC.nraBorder,   show: !!showNra,      p: AS_PARAMS.act },
-      { k: 'lfa',   f: sub(fActivity, 'LFA'),                   col: AC.lfaBorder,   show: !!showLfa,      p: AS_PARAMS.act },
+      { k: 'g',     cond: fZones,                 col: AC.gBorder,     fill: 'rgba(120, 120, 120, 0.01)', show: showClassG,         p: AS_PARAMS.g },
+      { k: 'r',     cond: sub(fRestricted, 'R'),  col: AC.rBorder,     fill: AC.rMapFill,                 show: showRestricted,     p: AS_PARAMS.r },
+      { k: 'dng',   cond: isDanger as unknown[],  col: AC.rBorder,     fill: AC.rMapFill,                 show: showRestricted,     p: AS_PARAMS.dng },
+      { k: 'tra',   cond: sub(fRestricted, 'TRA'),col: AC.traBorder,   fill: AC.traMapFill,               show: showRestricted,     p: AS_PARAMS.r },
+      { k: 'tsa',   cond: sub(fRestricted, 'TSA'),col: AC.traBorder,   fill: AC.traMapFill,               show: showRestricted,     p: AS_PARAMS.r },
+      { k: 'gldr',  cond: sub(fActivity, 'GLDR'), col: AC.gldrBorder,  fill: AC.gldrFill,                 show: showGlider,         p: AS_PARAMS.act },
+      { k: 'para',  cond: sub(fActivity, 'PARA'), col: AC.paraBorder,  fill: AC.paraFill,                 show: showPara !== false, p: AS_PARAMS.act },
+      { k: 'model', cond: sub(fActivity, 'MODEL'),col: AC.modelBorder, fill: AC.modelFill,                show: showModel,          p: AS_PARAMS.act },
+      { k: 'nra',   cond: sub(fActivity, 'NRA'),  col: AC.nraBorder,   fill: AC.nraFill,                  show: !!showNra,          p: AS_PARAMS.act },
+      { k: 'lfa',   cond: sub(fActivity, 'LFA'),  col: AC.lfaBorder,   fill: AC.lfaFill,                  show: !!showLfa,          p: AS_PARAMS.act },
     ]
     const L = (p: NativeLayer) => nativeLayers([p])[0]!
-    const polygon = (f: unknown[]) => ['all', f, ['==', ['geometry-type'], 'Polygon']]
+    const NEVER: unknown[] = ['==', ['literal', 1], 0]
+    const filterOf = (items: Variant[], polyOnly: boolean): unknown[] => {
+      if (items.length === 0) return NEVER
+      const union = items.length === 1 ? items[0]!.cond : ['any', ...items.map(v => v.cond)]
+      return polyOnly ? ['all', cf, ['==', ['geometry-type'], 'Polygon'], union] : ['all', cf, union]
+    }
+    const caseOf = <T,>(items: Variant[], get: (v: Variant) => T, fallback: T): unknown => {
+      if (items.length === 0) return fallback
+      const first = get(items[0]!)
+      if (items.every(v => get(v) === first)) return first
+      const expr: unknown[] = ['case']
+      for (const v of items) expr.push(v.cond, get(v))
+      expr.push(fallback)
+      return expr
+    }
+    // Consolidate ~90 per-class layers into 10 data-driven layers per source (Android MapLibre natively evaluates
+    // data-driven paint/layout expressions, cutting ~350+ airspace layers down to ~10-20 total).
+    // CTR fill/border stay on separate layers above TMA so shared CTR/TMA boundaries keep magenta CTR on top.
+    const vis = asVariants.filter(v => v.show)
+    const fillOther = vis.filter(v => v.fill && v.kind !== 'ctr')
+    const fillCtr   = vis.filter(v => v.fill && v.kind === 'ctr')
+    const insetVis  = vis.filter(v => v.p.inset.w > 0 && v.p.inset.op > 0)
+    const bdrSolid  = vis.filter(v => !v.p.bdr.dash)
+    const bdrTmaDng = vis.filter(v => v.p.bdr.dash && v.p.bdr.dash[0] === 4 && v.kind !== 'ctr')
+    const bdrCtr    = vis.filter(v => v.p.bdr.dash && v.p.bdr.dash[0] === 4 && v.kind === 'ctr')
+    const bdrAct    = vis.filter(v => v.p.bdr.dash && v.p.bdr.dash[0] === 3)
+    const bdrG      = vis.filter(v => v.p.bdr.dash && v.p.bdr.dash[0] === 2)
     return [
-      // Static per-class fill colours: no data-driven colour expression on a GeoJSON fill layer. An expression-valued
-      // fill-color aborted the app on iOS at style load (uncaught exception in MLRNStyle setFillColor).
-      ...asVariants.filter(v => v.fill).map(v => L({ id: `as-fill-${v.k}`, type: 'fill', filter: v.f, paint: { 'fill-color': v.fill, 'fill-opacity': v.kind === 'ctr' ? ['interpolate', ['linear'], ['zoom'], 10, 1, 12, 0.15] : 1 }, layout: { visibility: v.show ? 'visible' : 'none' } })),
-      L({ id: 'as-fill-r', type: 'fill', filter: fRed, paint: { 'fill-color': AC.rMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-tra', type: 'fill', filter: ['all', fRestricted, ['==', ['get', 'class'], 'TRA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-tsa', type: 'fill', filter: ['all', fRestricted, ['==', ['get', 'class'], 'TSA']], paint: { 'fill-color': AC.traMapFill, 'fill-opacity': 1 }, layout: { visibility: showRestricted ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-gldr', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'GLDR']], paint: { 'fill-color': AC.gldrFill, 'fill-opacity': 1 }, layout: { visibility: showGlider ? 'visible' : 'none' } }),
-      // the parachute symbol at the middle of each drop zone (PARA_ZONE_SYMBOL_LAYER), under the same switch
+      L({
+        id: 'as-fill-other', type: 'fill', filter: filterOf(fillOther, false),
+        layout: { visibility: fillOther.length > 0 ? 'visible' : 'none' },
+        paint: { 'fill-color': caseOf(fillOther, v => v.fill!, 'rgba(0,0,0,0)'), 'fill-opacity': 1, 'fill-antialias': false },
+      }),
+      L({
+        id: 'as-fill-ctr', type: 'fill', filter: filterOf(fillCtr, false),
+        layout: { visibility: fillCtr.length > 0 ? 'visible' : 'none' },
+        paint: { 'fill-color': caseOf(fillCtr, v => v.fill!, 'rgba(0,0,0,0)'), 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10, 1, 12, 0.15], 'fill-antialias': false },
+      }),
       L({ ...PARA_ZONE_SYMBOL_LAYER, layout: { ...PARA_ZONE_SYMBOL_LAYER.layout, visibility: showPara !== false ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-para', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'PARA']], paint: { 'fill-color': AC.paraFill, 'fill-opacity': 1 }, layout: { visibility: showPara !== false ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-model', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'MODEL']], paint: { 'fill-color': AC.modelFill, 'fill-opacity': 1 }, layout: { visibility: showModel ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-nra', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'NRA']], paint: { 'fill-color': AC.nraFill, 'fill-opacity': 1 }, layout: { visibility: showNra ? 'visible' : 'none' } }),
-      L({ id: 'as-fill-lfa', type: 'fill', filter: ['all', fActivity, ['==', ['get', 'class'], 'LFA']], paint: { 'fill-color': AC.lfaFill, 'fill-opacity': 1 }, layout: { visibility: showLfa ? 'visible' : 'none' } }),
-      // Inset shading bands -- wide translucent line offset INTO the polygon interior via positive line-offset. Source
-      // geometry is Polygon, so MapLibre's polygon-aware line-offset inset/outset is winding-order independent (see
-      // AGENTS.md / docs/architecture.md for the style-spec citation). Shows which side of the boundary the airspace occupies.
-      // Skip zero-width/zero-opacity variants (e.g. class G zones) so no invisible layers are added to the style.
-      ...asVariants.filter(v => v.p.inset.w > 0 && v.p.inset.op > 0).map(v => L({ id: `as-inset-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.inset.w, 'line-offset': v.p.inset.off, 'line-opacity': v.p.inset.op * (v.band ?? 1) } })),
-      ...asVariants.map(v => L({ id: `as-bdr-${v.k}`, type: 'line', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none' }, paint: { 'line-color': v.col, 'line-width': v.p.bdr.w * (v.width ?? 1), ...(v.p.bdr.dash ? { 'line-dasharray': v.p.bdr.dash } : {}) } })),
-      // On-map class + altitude-range labels along the boundary line (repeats around the perimeter). text-font is
-      // required -- MapLibre Native silently drops the whole layer without it.
-      ...asVariants.map(v => L({ id: `as-label-${v.k}`, type: 'symbol', filter: polygon(v.f), layout: { visibility: v.show ? 'visible' : 'none', 'symbol-placement': 'line', 'text-offset': [0, 1], 'text-field': v.p.label.field, 'text-size': v.p.label.size, 'symbol-spacing': 200, 'text-font': ['Noto Sans Regular'] }, paint: { 'text-color': v.col, 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } })),
+      L({
+        id: 'as-inset', type: 'line', filter: filterOf(insetVis, true),
+        layout: { visibility: insetVis.length > 0 ? 'visible' : 'none' },
+        paint: {
+          'line-color': caseOf(insetVis, v => v.col, AC.rBorder),
+          'line-width': caseOf(insetVis, v => v.p.inset.w, 6),
+          'line-offset': caseOf(insetVis, v => v.p.inset.off, 3),
+          'line-opacity': caseOf(insetVis, v => v.p.inset.op * (v.band ?? 1), 0.2),
+        },
+      }),
+      L({
+        id: 'as-bdr-solid', type: 'line', filter: filterOf(bdrSolid, true),
+        layout: { visibility: bdrSolid.length > 0 ? 'visible' : 'none' },
+        paint: { 'line-color': caseOf(bdrSolid, v => v.col, AC.rBorder), 'line-width': caseOf(bdrSolid, v => v.p.bdr.w * (v.width ?? 1), 1.8) },
+      }),
+      L({
+        id: 'as-bdr-dash-43-tma', type: 'line', filter: filterOf(bdrTmaDng, true),
+        layout: { visibility: bdrTmaDng.length > 0 ? 'visible' : 'none' },
+        paint: { 'line-color': caseOf(bdrTmaDng, v => v.col, AC.rBorder), 'line-width': caseOf(bdrTmaDng, v => v.p.bdr.w * (v.width ?? 1), 1.5), 'line-dasharray': [4, 3] },
+      }),
+      L({
+        id: 'as-bdr-dash-43-ctr', type: 'line', filter: filterOf(bdrCtr, true),
+        layout: { visibility: bdrCtr.length > 0 ? 'visible' : 'none' },
+        paint: { 'line-color': caseOf(bdrCtr, v => v.col, AC.rBorder), 'line-width': caseOf(bdrCtr, v => v.p.bdr.w * (v.width ?? 1), 1.5), 'line-dasharray': [4, 3] },
+      }),
+      L({
+        id: 'as-bdr-dash-32', type: 'line', filter: filterOf(bdrAct, true),
+        layout: { visibility: bdrAct.length > 0 ? 'visible' : 'none' },
+        paint: { 'line-color': caseOf(bdrAct, v => v.col, AC.gldrBorder), 'line-width': caseOf(bdrAct, v => v.p.bdr.w * (v.width ?? 1), 1.0), 'line-dasharray': [3, 2] },
+      }),
+      L({
+        id: 'as-bdr-dash-22', type: 'line', filter: filterOf(bdrG, true),
+        layout: { visibility: bdrG.length > 0 ? 'visible' : 'none' },
+        paint: { 'line-color': AC.gBorder, 'line-width': 1.0, 'line-dasharray': [2, 2] },
+      }),
+      L({
+        id: 'as-label', type: 'symbol', filter: filterOf(vis, true),
+        layout: {
+          visibility: vis.length > 0 ? 'visible' : 'none',
+          'symbol-placement': 'line',
+          'text-offset': [0, 1],
+          'text-field': caseOf(vis, v => v.p.label.field, ''),
+          'text-size': caseOf(vis, v => v.p.label.size, 10),
+          'symbol-spacing': 300,
+          'text-font': ['Noto Sans Regular'],
+        },
+        paint: { 'text-color': caseOf(vis, v => v.col, AC.rBorder), 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 },
+      }),
     ]
   }, [airspaceCeilingFt, showClassCtr, showClassCtma, showClassG, showRestricted, showGlider, showPara, showModel, showNra, showLfa])
 
@@ -2159,40 +2236,21 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
           // missing the OSM/ODbL credit that's required and shown on web.
           attribution='© <a href="https://openstreetmap.org">OpenStreetMap</a> contributors (ODbL)'
         >
-          {LANDUSE_FILLS.map(lu => (
-            <Layer
-              key={lu.k}
-              id={`landuse-fill-${lu.k}@${cc}`}
-              filter={['==', ['get', 'kind'], lu.kind] as any}
-              type="fill"
-              minzoom={9}
-              source={`osm-landuse@${cc}`}
-              {...{'source-layer': 'landuse'} as any}
-              // BUG FIX (found live on device): MapLibre React Native inserts
-              // JSX-declared <Layer> children ABOVE every existing style layer
-              // by default (append-only, no implicit position), unlike web's
-              // map-style.ts where landuse-fill's position in the raw style
-              // JSON array is explicitly chosen (fills before labels). Without
-              // beforeId this fill layer rendered on top of the basemap's own
-              // place/label text (city names like "Gislaved" became unreadable
-              // when landuse was on) -- confirmed NOT reproducible on web,
-              // native-only bug. 'address_label' is the FIRST symbol/label
-              // layer in protomaps-themes-base's layers() output (verified via
-              // node -e against the actual installed @protomaps/basemaps
-              // package) -- beforeId places landuse-fill immediately below it,
-              // i.e. below every text label, matching web's fill-before-labels
-              // z-order exactly.
-              // Per-country basemap stacks (@open-vfr/shared/basemapStack): below
-              // that country's buildings, as on web (fills under every label;
-              // towns come from the basemap now, below forest).
-              beforeId="slot:landuse-fill"
-              layout={{ visibility: showLanduse ? 'visible' : 'none' }}
-              paint={{
-                'fill-color': lu.col,
-                'fill-opacity': 0.85,
-              }}
-            />
-          ))}
+          <Layer
+            id={`landuse-fill@${cc}`}
+            filter={LANDUSE_FILL_FILTER as any}
+            type="fill"
+            minzoom={9}
+            source={`osm-landuse@${cc}`}
+            {...{'source-layer': 'landuse'} as any}
+            beforeId="slot:landuse-fill"
+            layout={{ visibility: showLanduse ? 'visible' : 'none' }}
+            paint={{
+              'fill-color': LANDUSE_FILL_COLOR as any,
+              'fill-opacity': 1,
+              'fill-antialias': false,
+            }}
+          />
         </VectorSource>
         ))}
 
@@ -2957,20 +3015,21 @@ export const AviationMap = React.memo(function AviationMap({
   // One entry per map country; the downloaded copy of a file when cached (offline), else its versioned remote URL.
   const mapCountriesKey = (mapCountries && mapCountries.length > 0 ? mapCountries : [homeCountry()]).join(',')
   const mapCountryList = useMemo(() => mapCountriesKey.split(','), [mapCountriesKey])
-  // Every mounted country (the safety countries too: their GeoJSON is for the alerts, not drawn when tiles exist).
-  const safetyCountries = useSafetyCountries()
+  // Mount display-tile VectorSources ONLY for viewport-mounted countries (1-2 countries), not every off-screen
+  // safety country: cuts overlay draw calls, symbol collision work, and Native Heap ~3-4x while safety alerts and
+  // offline caching continue reading `safetyCountries` from the GeoJSON cache.
   const pointTileCountries = useMemo(
-    () => [...new Set([...(mountedCountries ?? mapCountryList), ...safetyCountries])].sort(),
-    [mountedCountries, mapCountryList, safetyCountries],
+    () => [...new Set(mountedCountries ?? mapCountryList)].sort(),
+    [mountedCountries, mapCountryList],
   )
   const pointTileKey = pointTileCountries.join(',')
   const tiledCountries = useMemo(() => {
-    // only the countries whose tiles are really drawn (DisplayTileLayers: mounted + safety, and in the map's list): one cut
-    // by the mount limit gets its GeoJSON instead of neither
-    const served = getServedCountries().filter(cc => pointTileCountries.includes(cc) && mapCountryList.includes(cc))
+    // Exclude every served country that publishes display tiles from the fallback GeoJSON sources so off-screen
+    // route/safety countries never dump 20+ MB of GeoJSON into MapLibre's GeoJSON tiler.
+    const served = getServedCountries().filter(cc => mapCountryList.includes(cc))
     return Object.fromEntries(DISPLAY_TILE_KINDS.map(k => [k, served.filter(cc => hasDisplayTiles(cc, k))])) as Record<CountryDisplayTiles, string[]>
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifestReady, dataTick, pointTileKey, mapCountryList])
+  }, [manifestReady, dataTick, mapCountryList])
   const airspaceData         = useMapData('airspace', 'active', tiledCountries.airspace)
   const aerodromesData       = useTileData('aerodromes')
   const aerodromesSource     = useMapData('aerodromes')

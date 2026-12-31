@@ -5,7 +5,7 @@
  * The aviation data is served by the web Vite dev server (port 5173).
  */
 import { layers, LIGHT } from '@protomaps/basemaps'
-import { basemapSlotLayers, terrainSlotLayers, basemapStack, stackSlotId } from '@open-vfr/shared/basemapStack'
+import { basemapSlotLayers, terrainSlotLayers, basemapStack, stackSlotId, DROPPED_THEME_LAYERS } from '@open-vfr/shared/basemapStack'
 import type { StyleSpecification } from '@maplibre/maplibre-gl-style-spec'
 
 import { Platform } from 'react-native'
@@ -278,9 +278,9 @@ export function createProtomapsStyle(
   archiveUrl: (fileName: string) => string = tileFileUrl,
 ): StyleSpecification {
   const attribution = BASEMAP_ATTRIBUTION
-  const overview = (layers('protomaps-overview', LIGHT, { lang: 'en' }) as StyleSpecification['layers']).map(
-    (l) => (['background', 'earth', 'water'].includes(l.id) ? { ...l, id: `ov-${l.id}` } : { ...l, id: `ov-${l.id}`, maxzoom: 7 }),
-  )
+  const overview = (layers('protomaps-overview', LIGHT, { lang: 'en' }) as StyleSpecification['layers'])
+    .filter((l) => l.id === 'background' || !DROPPED_THEME_LAYERS.has(l.id))
+    .map((l) => (['background', 'earth', 'water'].includes(l.id) ? { ...l, id: `ov-${l.id}` } : { ...l, id: `ov-${l.id}`, maxzoom: 7 }))
   const slots = basemapSlotLayers() as unknown as StyleSpecification['layers']
   const firstLabel = basemapStack('xx').find((l) => l.type === 'symbol')!
   const labelsAt = slots.findIndex((l) => l.id === stackSlotId(firstLabel.id))

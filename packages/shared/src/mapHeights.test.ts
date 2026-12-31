@@ -55,7 +55,7 @@ describe('summits', () => {
   it('thins lower peaks when zoomed out, drops bogus >9000m typos, and stays iOS-safe', () => {
     const f = featureFilter(SUMMIT_ZOOM_FILTER as never, 'layers[0].filter')
     const shown = (zoom: number, sort: number) => f.filter({ zoom } as never, { type: 1, properties: { sort } } as never)
-    expect([shown(8, -1600), shown(8, -1000), shown(9, -1300), shown(9, -1000), shown(10, -950), shown(10, -700), shown(11, -650), shown(11, -300), shown(12, -150)]).toEqual([
+    expect([shown(8, -1900), shown(8, -1400), shown(9, -1600), shown(9, -1200), shown(10, -1300), shown(10, -900), shown(11, -900), shown(11, -600), shown(12, -150)]).toEqual([
       true, false, true, false, true, false, true, false, true,
     ])
     expect(shown(8, -9118)).toBe(false)

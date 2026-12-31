@@ -55,7 +55,14 @@
       ]
     },
     "plugins": [
-      "@maplibre/maplibre-react-native",
+      [
+        "@maplibre/maplibre-react-native",
+        {
+          "android": {
+            "nativeVariant": "vulkan"
+          }
+        }
+      ],
       [
         "expo-sensors",
         {
