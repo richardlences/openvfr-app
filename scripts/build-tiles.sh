@@ -215,15 +215,16 @@ for cc in "${COUNTRIES[@]}"; do
       "$cwork/landuse.clean.geojsonseq"
     mbtiles_to_pmtiles "$cwork/landuse.mbtiles" "$OUT_DIR/${cc}-landuse.pmtiles"
 
-    # 3b. Landmarks (GeoJSON + z8-z14 display tiles)
-    echo "[tiles] Building ${cc}-landmarks.geojson & ${cc}-landmarks.pmtiles (z8-z14) ..."
+    # 3b. Landmarks (grouped GeoJSON + z8-z14 display tiles)
+    echo "[tiles] Building ${cc}-landmarks.geojson & ${cc}-landmarks.pmtiles (z8-z14, grouped) ..."
     osmium tags-filter "$pbf" --overwrite -o "$cwork/landmarks.osm.pbf" \
       nwr/man_made=lighthouse,water_tower,windmill,chimney,mast,tower,communications_tower \
       nwr/building=church,cathedral,chapel,basilica \
       nwr/amenity=place_of_worship \
       nwr/power=generator
     osmium export "$cwork/landmarks.osm.pbf" --overwrite -f geojsonseq -o "$cwork/landmarks.raw.geojsonseq"
-    python3 "$SCRIPT_DIR/extract-osm-layers.py" landmarks "$cwork/landmarks.raw.geojsonseq" -o "$OUT_DIR/${cc}-landmarks.geojson"
+    python3 "$SCRIPT_DIR/extract-osm-layers.py" landmarks "$cwork/landmarks.raw.geojsonseq" -o "$cwork/landmarks.ungrouped.geojson"
+    python3 "$SCRIPT_DIR/group-points.py" landmarks "$cwork/landmarks.ungrouped.geojson" -o "$OUT_DIR/${cc}-landmarks.geojson"
     tippecanoe -o "$cwork/landmarks.mbtiles" --force -q -Z8 -z14 -l landmarks -r1 \
       --no-feature-limit --no-tile-size-limit \
       "$OUT_DIR/${cc}-landmarks.geojson"
@@ -272,10 +273,11 @@ for cc in "${COUNTRIES[@]}"; do
       echo "[tiles] Skipping ${cc}-airspace.pmtiles (${OUT_DIR}/${cc}-airspace.geojson not found)"
     fi
     if [[ -f "$OUT_DIR/${cc}-obstacles.geojson" ]]; then
-      echo "[tiles] Building ${cc}-obstacles.pmtiles (z8-z12) ..."
+      echo "[tiles] Building ${cc}-obstacles.pmtiles (z8-z12, grouped) ..."
+      python3 "$SCRIPT_DIR/group-points.py" obstacles "$OUT_DIR/${cc}-obstacles.geojson" -o "$cwork/obstacles.grouped.geojson"
       tippecanoe -o "$cwork/obstacles.mbtiles" --force -q -Z8 -z12 -l obstacles -r1 \
         --no-feature-limit --no-tile-size-limit \
-        "$OUT_DIR/${cc}-obstacles.geojson"
+        "$cwork/obstacles.grouped.geojson"
       mbtiles_to_pmtiles "$cwork/obstacles.mbtiles" "$OUT_DIR/${cc}-obstacles.pmtiles"
     else
       echo "[tiles] Skipping ${cc}-obstacles.pmtiles (${OUT_DIR}/${cc}-obstacles.geojson not found)"

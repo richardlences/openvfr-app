@@ -191,8 +191,8 @@ The general shape of a data-prep pipeline for each dataset type:
    (automatically run at the end of `scripts/build-tiles.sh`).
 
    **Determinism summary:**
-   - **Deterministic given pinned inputs:** `scripts/extract-osm-layers.py`, `scripts/tier-summits.py`,
-     `scripts/write-manifest.py`, and all JSON writes in `scripts/ofmx_common.py` /
+   - **Deterministic given pinned inputs:** `scripts/extract-osm-layers.py`, `scripts/group-points.py`,
+     `scripts/tier-summits.py`, `scripts/write-manifest.py`, and all JSON writes in `scripts/ofmx_common.py` /
      `scripts/build-*-data.py` sort features and JSON keys and honor `SOURCE_DATE_EPOCH`
      (so identical inputs produce byte-identical GeoJSON, `search-index.json`, and `manifest.json`).
    - **Requires pinning inputs:** `scripts/build-tiles.sh` requires an explicit `--protomaps-date`
@@ -231,9 +231,10 @@ The general shape of a data-prep pipeline for each dataset type:
    `VITE_TILES_BASE_URL` / `EXPO_PUBLIC_TILE_BASE` to point at it).
 
 For `sk`, `cz`, `hu`, and `at`, the repo includes `scripts/build-tiles.sh`
-(basemap, landuse, landmarks, summits, aeroways, lakes, airspace/obstacles
-display tiles, optional contours, and `manifest.json`), plus the four
-`scripts/build-<country>-data.py` scripts for aviation GeoJSON/charts/AUP.
+(basemap, landuse, grouped landmarks, summits, aeroways, lakes, grouped
+obstacles / airspace display tiles, optional contours, and `manifest.json`),
+plus the four `scripts/build-<country>-data.py` scripts for aviation
+GeoJSON/charts/AUP.
 Cron scheduling, remote upload, Terrarium DEM mosaics, and `<cc>-mef.mef`
 generation are not included — wrap the scripts above in your own scheduler.
 

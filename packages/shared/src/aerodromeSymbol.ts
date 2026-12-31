@@ -94,7 +94,7 @@ export const aerodromeIconImage: unknown[] = [
 
 /**
  * Icon-size expression where heliports are thinned out at low zoom (dense areas drown the airfields in H symbols):
- * a heliport with an ICAO code shows from z8 at 60 %, any other one (hospital / private pads) only from z10.5; both
+ * a heliport with an ICAO code shows from z10 at 60 %, any other one (hospital / private pads) only from z11; both
  * reach full size at z12. `stops` are the [zoom, size] pairs of airfields (zoom ascending, covering 6..13).
  */
 export function aerodromeIconSize(stops: [number, number][]): unknown[] {
@@ -111,12 +111,12 @@ export function aerodromeIconSize(stops: [number, number][]): unknown[] {
     return prev ? prev[1] : 1
   }
   // a stop just before each threshold: without it the size would grow from 0 over the whole stretch before
-  const zooms = [...new Set([...stops.map((s) => s[0]), 7.99, 8, 10.49, 10.5, 12])].sort((a, b) => a - b)
+  const zooms = [...new Set([...stops.map((s) => s[0]), 9.99, 10, 10.99, 11, 12])].sort((a, b) => a - b)
   const out: unknown[] = ['interpolate', ['linear'], ['zoom']]
   for (const z of zooms) {
     const full = base(z)
-    const icao = z < 8 ? 0 : z < 12 ? full * 0.6 : full
-    const other = z < 10.5 ? 0 : z < 12 ? full * 0.6 : full
+    const icao = z < 10 ? 0 : z < 12 ? full * 0.6 : full
+    const other = z < 11 ? 0 : z < 12 ? full * 0.6 : full
     out.push(z, ['case', hp, ['case', ['has', 'icao'], icao, other], full])
   }
   return out

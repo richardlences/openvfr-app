@@ -90,10 +90,10 @@ describe('aerodromeIconSize', () => {
     return a[1] + ((b[1] - a[1]) * (z - a[0])) / (b[0] - a[0])
   }
   it('heliports are not there before their zoom, airfields always', () => {
-    expect([6, 7, 7.9].map((z) => size(z, { type: 'HP', icao: 'EDXY' }))).toEqual([0, 0, 0])
-    expect([8, 10, 10.4].map((z) => size(z, { type: 'HP' }))).toEqual([0, 0, 0])
-    expect(size(8, { type: 'HP', icao: 'EDXY' })).toBeGreaterThan(0.3)
-    expect(size(10.5, { type: 'HP' })).toBeGreaterThan(0.4)
+    expect([6, 8, 9.9].map((z) => size(z, { type: 'HP', icao: 'EDXY' }))).toEqual([0, 0, 0])
+    expect([8, 10, 10.9].map((z) => size(z, { type: 'HP' }))).toEqual([0, 0, 0])
+    expect(size(10, { type: 'HP', icao: 'EDXY' })).toBeGreaterThan(0.4)
+    expect(size(11, { type: 'HP' })).toBeGreaterThan(0.4)
     expect(size(7, { type: 'AD' })).toBeCloseTo(0.575)
   })
 })
