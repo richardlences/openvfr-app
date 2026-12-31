@@ -134,3 +134,12 @@ test('countriesInView: central Slovakia z10 returns only sk (not cz/hu whose loo
   const borderView = approxViewBounds({ lat: 48.17, lng: 17.21 }, 10, 600, 1000)
   expect(countriesInView(ce, borderView, 10, 15)).toEqual(expect.arrayContaining(['at', 'sk']))
 })
+
+test('capMapCountries: Vienna/Bratislava border prefers real outline neighbours over cz bbox', () => {
+  const ce = ['at', 'cz', 'hu', 'sk']
+  const view = approxViewBounds({ lat: 48.15, lng: 16.90 }, 8.6, 1200, 2000)
+  expect(countriesInView(ce, view, 8.6, 15)).toEqual(expect.arrayContaining(['at', 'sk']))
+  const picked = capMapCountries(ce, ['at'], view, 2)
+  expect(picked).toContain('at')
+  expect(picked).not.toContain('cz')
+})

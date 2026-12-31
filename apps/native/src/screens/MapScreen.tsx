@@ -922,6 +922,7 @@ function MapScreenForCountry() {
   // the prefetch ring of the view (mounted a little before they come into view), kept for a while after leaving (retainRecentCountries) -- each source holds its tile cache for good once used
   // (release build: ~100-200 MB per visited country, device test 2026-12-05).
   const [mountedCountries, setMountedCountries] = React.useState<string[]>(() => [homeCountry()])
+  const [viewCountries, setViewCountries] = React.useState<string[]>(() => [homeCountry()])
   const mountedSeenRef = React.useRef<Record<string, number>>({})
   const applyScope = React.useCallback(() => {
     const served = getServedCountries()
@@ -933,14 +934,14 @@ function MapScreenForCountry() {
     // flight cannot take airspace and obstacles away. Set before the active set: the cache pruning reads both.
     setSafetyCountries(safety)
     setActiveCountries(scope)
-    // Mount rendered per-country map sources (basemap, landuse, relief, contours, display tiles) ONLY for countries
-    // whose real outlines overlap the current viewport (+ 15 km margin), NOT loose bounding boxes or every
-    // route/safety country: aviation alerts and offline safety still use `safety` / `scope` above, while keeping
-    // unviewed border countries unmounted cuts Mali GPU overdraw 2-4x and RAM ~50%.
+    // Mount rendered per-country heavy ground sources (basemap, landuse, relief, contours) ONLY for countries
+    // whose real outlines overlap the current viewport (+ 15 km margin), strictly capped at 2.
+    // Airspace display tiles use the uncapped `viewCountries` list so no visible country's airspace can ever disappear.
     const viewNear = view
       ? countriesInView(served, view, zoom, 15)
       : (served.includes(homeCountry()) ? [homeCountry()] : served.slice(0, 1))
     const viewList = viewNear.length > 0 ? viewNear : (served.includes(homeCountry()) ? [homeCountry()] : [])
+    setViewCountries(prev => (prev.join(',') === viewList.join(',') ? prev : viewList))
     const r = retainRecentCountries(mountedSeenRef.current, viewList, Date.now(), 20_000)
     mountedSeenRef.current = r.lastSeen
     // Always keep the country containing the viewport centre, plus at most 1 nearest visible neighbour (strict cap 2).
@@ -2438,6 +2439,7 @@ function MapScreenForCountry() {
           onMapReady={handleMapReady}
           mapCountries={servedCountries}
           mountedCountries={mountedCountries}
+          viewCountries={viewCountries}
           storedMapOnly={storedMapOnly}
           onViewportChange={handleViewportChange}
           bleedTop={insets.top}

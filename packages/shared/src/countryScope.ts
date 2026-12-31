@@ -232,9 +232,11 @@ export function capMapCountries(
   const cy = view ? (view[1] + view[3]) / 2 : 0
   // The country the centre lies in first: Munich is inside Austria's box too, and with room for one the map stayed empty.
   const centre = view ? countryAt(cy, cx) : null
+  const nearCentre = view ? new Set(countriesWithin(cy, cx, POINT_MARGIN_KM)) : new Set<string>()
   const dist = (c: string) => {
     if (!view) return Infinity
-    if (c === centre) return -1
+    if (c === centre) return -2
+    if (nearCentre.has(c)) return -1
     let best = Infinity
     for (const b of boundsOf(c)) {
       const lat = Math.max(b[1], Math.min(b[3], cy)), lng = Math.max(b[0], Math.min(b[2], cx))

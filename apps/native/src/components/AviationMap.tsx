@@ -448,6 +448,8 @@ export type AviationMapProps = {
    *  only the countries in or near the scope (+ a few minutes, shared retainRecentCountries), capped by device memory.
    *  They can come and go mid-session safely: their layers are placed by beforeId / slot. */
   mountedCountries?: string[]
+  /** Uncapped list of countries overlapping the current viewport (used for lightweight flight-safety airspace tiles). */
+  viewCountries?: string[]
   /** False while zoomed out to an overview: the countries' ground sources (basemap, landuse, relief, contours) are not mounted. */
   groundZoomOn?: boolean
   /** In flight without the "online map detail during flight" setting: mount only the map archives on the device (basemap,
@@ -1864,6 +1866,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
   mountedCountries,
   groundZoomOn = true,
   pointTileCountries,
+  airspaceTileCountries,
   airspaceDedupe,
   aerodromesSource,
   obstaclePoints,
@@ -2033,8 +2036,12 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         visibility: showObstacles ? 'visible' : 'none',
         'icon-image': OBSTACLE_ICON_IMAGE,
         'icon-size': OBSTACLE_ICON_SIZE,
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': false,   // labels keep clear of obstacles; landmarks give way to place names
+        // Smallest sort-key wins: tallest obstacle top stays visible when ungrouped archives pack wind farms at z8-z11.
+        // In-flight red/amber warnings (`obstacles-hazard` below) keep icon-allow-overlap=true so they are never hidden.
+        'symbol-sort-key': OBSTACLE_LABEL_SORT_KEY,
+        'icon-allow-overlap': false,
+        'icon-ignore-placement': false,
+        'icon-padding': [2, 2, 2, 2],
       },
     },
     // In flight: the obstacles near the own altitude in red / amber, over their normal symbols.
@@ -2462,7 +2469,7 @@ const StaticMapLayers = React.memo(function StaticMapLayers({
         <GeoJSONSource id="ofm-airspace" onPress={NOOP_PRESS} data={airspaceData} maxzoom={AVIATION_SOURCE_MAXZOOM}>
           {airspaceLayers.map(p => <Layer key={p.id} {...p} />)}
         </GeoJSONSource>
-        <DisplayTileLayers kind="airspace" countries={pointTileCountries} archives={archives} layers={airspaceLayers} extraFilter={airspaceDedupe} />
+        <DisplayTileLayers kind="airspace" countries={airspaceTileCountries} archives={archives} layers={airspaceLayers} extraFilter={airspaceDedupe} />
 
 
         {/* ── OSM taxiways / aprons (under the runways, same toggle) ── */}
@@ -2945,6 +2952,7 @@ export const AviationMap = React.memo(function AviationMap({
   onMapReady,
   mapCountries,
   mountedCountries,
+  viewCountries,
   storedMapOnly = false,
   onViewportChange,
   bleedTop = 0,
@@ -3015,21 +3023,31 @@ export const AviationMap = React.memo(function AviationMap({
   // One entry per map country; the downloaded copy of a file when cached (offline), else its versioned remote URL.
   const mapCountriesKey = (mapCountries && mapCountries.length > 0 ? mapCountries : [homeCountry()]).join(',')
   const mapCountryList = useMemo(() => mapCountriesKey.split(','), [mapCountriesKey])
-  // Mount display-tile VectorSources ONLY for viewport-mounted countries (1-2 countries), not every off-screen
-  // safety country: cuts overlay draw calls, symbol collision work, and Native Heap ~3-4x while safety alerts and
-  // offline caching continue reading `safetyCountries` from the GeoJSON cache.
+  // Heavy point/basemap display tiles stay scoped to viewport-mounted countries (cap 2), while lightweight
+  // flight-safety airspace tiles mount for ALL visible viewport countries (`viewCountries`, uncapped).
+  // `tiledCountries[k]` only excludes countries actually mounted in DisplayTileLayers for kind `k`, so no
+  // country can ever fall into the gap between display tiles and the GeoJSON fallback.
   const pointTileCountries = useMemo(
     () => [...new Set(mountedCountries ?? mapCountryList)].sort(),
     [mountedCountries, mapCountryList],
   )
-  const pointTileKey = pointTileCountries.join(',')
+  const airspaceTileCountries = useMemo(
+    () => [...new Set(viewCountries ?? pointTileCountries)].sort(),
+    [viewCountries, pointTileCountries],
+  )
+  const archiveCountries = useMemo(
+    () => [...new Set([...pointTileCountries, ...airspaceTileCountries])].sort(),
+    [pointTileCountries, airspaceTileCountries],
+  )
+  const archiveCountriesKey = archiveCountries.join(',')
   const tiledCountries = useMemo(() => {
-    // Exclude every served country that publishes display tiles from the fallback GeoJSON sources so off-screen
-    // route/safety countries never dump 20+ MB of GeoJSON into MapLibre's GeoJSON tiler.
     const served = getServedCountries().filter(cc => mapCountryList.includes(cc))
-    return Object.fromEntries(DISPLAY_TILE_KINDS.map(k => [k, served.filter(cc => hasDisplayTiles(cc, k))])) as Record<CountryDisplayTiles, string[]>
+    return Object.fromEntries(DISPLAY_TILE_KINDS.map(k => {
+      const mounted = k === 'airspace' ? airspaceTileCountries : pointTileCountries
+      return [k, served.filter(cc => mounted.includes(cc) && hasDisplayTiles(cc, k))]
+    })) as Record<CountryDisplayTiles, string[]>
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manifestReady, dataTick, mapCountryList])
+  }, [manifestReady, dataTick, mapCountryList, pointTileCountries, airspaceTileCountries])
   const airspaceData         = useMapData('airspace', 'active', tiledCountries.airspace)
   const aerodromesData       = useTileData('aerodromes')
   const aerodromesSource     = useMapData('aerodromes')
@@ -3162,7 +3180,7 @@ export const AviationMap = React.memo(function AviationMap({
   // osm-landuse@dk kept fetching the remote file (offline: blank landuse) until an app restart.
   // ids of the mounted tile sources' obstacle/landmark symbol layers (snap and tap queries; set by the effect below)
   const tileSymbolLayers = useRef<string[]>([])
-  const countryArchives = useMemo<CountryArchiveUrls[]>(() => pointTileCountries.filter(cc => mapCountryList.includes(cc)).map(cc => {
+  const countryArchives = useMemo<CountryArchiveUrls[]>(() => archiveCountries.filter(cc => mapCountryList.includes(cc)).map(cc => {
     const isLocal = (k: CountryArchive) => isStored(countryArchiveFile(cc, k))
     return {
       cc,
@@ -3191,18 +3209,18 @@ export const AviationMap = React.memo(function AviationMap({
       },
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [pointTileKey, mapCountryList, manifestReady, dataTick, storedMapOnly])
+  }), [archiveCountriesKey, mapCountryList, manifestReady, dataTick, storedMapOnly])
   // An airspace several countries publish is in each of their archives (each holds all of its country's own: SE's has
   // Bornholm's), flagged also_<cc>. Drawn from ONE of the archives shown: stored before remote (a remote one counts only
   // online), then alphabetical; the others hide it by the flags.
   const airspaceDedupe = useMemo(() => {
     const online = manifestFetchedThisSession()
     const shown = countryArchives
-      .filter(a => pointTileCountries.includes(a.cc) && a.pointTiles.airspace)
+      .filter(a => airspaceTileCountries.includes(a.cc) && a.pointTiles.airspace)
       .map(a => ({ cc: a.cc, local: a.pointTiles.airspace!.startsWith('pmtiles://file://') }))
       .filter(s => s.local || online)
     return airspaceDedupeFilters(shown)
-  }, [countryArchives, pointTileCountries])
+  }, [countryArchives, airspaceTileCountries])
   useEffect(() => {
     tileSymbolLayers.current = countryArchives
       .filter(a => pointTileCountries.includes(a.cc))
@@ -4760,6 +4778,7 @@ export const AviationMap = React.memo(function AviationMap({
           mountedCountries={mountedCountries}
           groundZoomOn={groundZoomOn}
           pointTileCountries={pointTileCountries}
+          airspaceTileCountries={airspaceTileCountries}
           airspaceDedupe={airspaceDedupe}
           hillshadeMounted={hillshadeMounted}
           landmarksData={landmarksData}
