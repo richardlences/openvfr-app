@@ -9,7 +9,7 @@ import {
 import {
   symbolGroundY, LIMITING_LABEL_MERGE_PX, POI_SCALE, POI_HALO_COLOR, POI_HALO_WIDTH, POI_EDGE_COLOR, POI_EDGE_WIDTH, POI_FILL_OPACITY, poiCenterY, SKY_TOP, SKY_BOTTOM, PLAN_COLOR, MSA_COLOR, GROUND_COLOR, GROUND_OUTLINE, CORRIDOR_FILL, CORRIDOR_OUTLINE, CORRIDOR_OUTLINE_WIDTH,
   DANGER_COLOR, DANGER_TEXT, PHASE_SHORT_COLOR, WIND_LABEL_COLOR, windAloftFit, terrainGradientStops, phaseLabelText,
-  FLOWN_COLOR, FLOWN_GAP_COLOR, FLOWN_SPEED_COLOR, FLOWN_NEAR_FIELD_COLOR, FLOWN_NEAR_FIELD_NM,
+  FLOWN_COLOR, FLOWN_GAP_COLOR, FLOWN_SPEED_COLOR, FLOWN_NEAR_FIELD_COLOR, FLOWN_NEAR_FIELD_NM, TRAJECTORY_COLOR,
 } from '@open-vfr/shared/radarStyle'
 import {
   flownAltitudeAt, flownIndexAt, flownLineParts, formatElapsed, formatUtcTime, flownGaps, flownSpeedScale, flownSpeedRuns,
@@ -2177,14 +2177,14 @@ function VirtualRadar({
         <line x1={L.xOf(currentDistNm)} y1={L.plotTop} x2={L.xOf(currentDistNm)} y2={L.plotBottom}
           stroke={CHART_LINE} strokeWidth={1} strokeDasharray="3 3" />
       )}
-      {/* Trajectory ticks — yellow dashed lines at 1/3/5 min or NM ahead,
+      {/* Trajectory ticks — cyan dashed lines at 1/3/5 min or NM ahead,
           labelled just above the plot bottom (the top row holds waypoint names). */}
       {trajectoryTicks.map((t, i) => {
         const x = L.xOf(t.distNm)
         return (
           <g key={`traj-${i}`}>
-            <line x1={x} y1={L.plotTop} x2={x} y2={L.plotBottom} stroke="rgba(250,204,21,0.70)" strokeWidth={1} strokeDasharray="3 3" />
-            <text x={x} y={L.plotBottom - 3} textAnchor="middle" fontSize={9} fill="rgba(250,204,21,0.90)" {...HALO}>
+            <line x1={x} y1={L.plotTop} x2={x} y2={L.plotBottom} stroke={TRAJECTORY_COLOR} strokeOpacity={0.70} strokeWidth={1} strokeDasharray="3 3" />
+            <text x={x} y={L.plotBottom - 3} textAnchor="middle" fontSize={9} fill={TRAJECTORY_COLOR} fillOpacity={0.90} {...HALO}>
               {trajectoryTickLabels[i]}
             </text>
           </g>

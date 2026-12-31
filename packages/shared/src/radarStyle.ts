@@ -39,6 +39,12 @@ export const FLOWN_COLOR = '#a78bfa'
 export const FLOWN_GAP_COLOR = '#ef4444'
 /** Ground-speed line of a viewed flight log (own scale on the right). */
 export const FLOWN_SPEED_COLOR = '#22d3ee'
+/** Live trajectory ahead of the aircraft: the map line/ticks and the profile's distance/time ticks.
+ *  Cyan stands out against warm terrain colours; on the map a dark casing line under it keeps it
+ *  legible over light snow/cloud and dark forest/satellite too. */
+export const TRAJECTORY_COLOR = '#22d3ee'
+/** Dark casing under the map trajectory line and ticks (same geometry, wider line). */
+export const TRAJECTORY_CASING_COLOR = 'rgba(8, 17, 26, 0.55)'
 /** Below MSA near an aerodrome in a viewed log (climb-out, approach): expected, so amber, not red. */
 export const FLOWN_NEAR_FIELD_COLOR = '#ffc766'
 /** How far along the track from an aerodrome (or the log's start/end) low flying counts as near it. */

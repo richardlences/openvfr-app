@@ -113,7 +113,7 @@ import { createValueStore, useStoreValue, type ValueStore } from '../utils/value
 import { getNotamCoordinateFocus, subscribeNotamCoordinateFocus, clearNotamCoordinateFocus, type NotamCoordinateFocus } from '@open-vfr/shared/notamCoordinateFocus'
 import { CONTOUR_LABEL_FILTER, CONTOUR_LABEL_TEXT, CONTOUR_LINE_OPACITY, CONTOUR_LINE_WIDTH } from '@open-vfr/shared/contourStyle'
 import { summitLayers } from '@open-vfr/shared/summitLayers'
-import { FLOWN_COLOR, FLOWN_GAP_COLOR } from '@open-vfr/shared/radarStyle'
+import { FLOWN_COLOR, FLOWN_GAP_COLOR, TRAJECTORY_COLOR, TRAJECTORY_CASING_COLOR } from '@open-vfr/shared/radarStyle'
 
 const DISPLAY_TILE_KINDS: readonly CountryDisplayTiles[] = ['obstacles', 'landmarks', 'aeroways', 'airspace', 'summits']
 
@@ -1649,6 +1649,8 @@ const TrajectoryLayer = React.memo(function TrajectoryLayer({ data }: { data: Fe
   if (data.features.length === 0) return null
   return (
     <GeoJSONSource id="trajectory-src" data={data}>
+      <Layer id="trajectory-casing-line" type="line" filter={TRAJ_LINE_FILTER} paint={TRAJ_CASING_PAINT} />
+      <Layer id="trajectory-casing-ticks" type="line" filter={TRAJ_TICK_FILTER} paint={TRAJ_CASING_PAINT} />
       <Layer id="trajectory-line" type="line" filter={TRAJ_LINE_FILTER} paint={TRAJ_PAINT} />
       <Layer id="trajectory-ticks" type="line" filter={TRAJ_TICK_FILTER} paint={TRAJ_PAINT} />
     </GeoJSONSource>
@@ -2840,7 +2842,8 @@ const AIRCRAFT_LAYOUT = {
 } as any
 const TRAJ_LINE_FILTER = ['==', ['get', 'type'], 'line'] as any
 const TRAJ_TICK_FILTER = ['==', ['get', 'type'], 'tick'] as any
-const TRAJ_PAINT = { 'line-color': '#facc15', 'line-width': 3, 'line-opacity': 0.9 } as any
+const TRAJ_PAINT = { 'line-color': TRAJECTORY_COLOR, 'line-width': 3, 'line-opacity': 0.9 } as any
+const TRAJ_CASING_PAINT = { 'line-color': TRAJECTORY_CASING_COLOR, 'line-width': 5.5 } as any
 
 /** Minimum gap between handled onRegionIsChanging reports (ms). */
 const REGION_CHANGING_MIN_MS = 120

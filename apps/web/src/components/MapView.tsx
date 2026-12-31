@@ -3,7 +3,7 @@ import { isOwnTraffic, trafficUrgency } from '@open-vfr/shared/trafficState'
 import { trackToGeoJson, liveTrailGeoJson } from '@open-vfr/shared/flightLogStats'
 import { flightLogProfile, flownCoordinateAt, flownPointAt } from '@open-vfr/shared/flightLogProfile'
 import { parseLogRoute, type FlightLogRoute } from '@open-vfr/shared/flightLogRoute'
-import { FLOWN_COLOR, FLOWN_GAP_COLOR } from '@open-vfr/shared/radarStyle'
+import { FLOWN_COLOR, FLOWN_GAP_COLOR, TRAJECTORY_COLOR, TRAJECTORY_CASING_COLOR } from '@open-vfr/shared/radarStyle'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import { createPortal } from 'react-dom'
@@ -3109,13 +3109,34 @@ export default function MapView({ auth }: { auth: AuthState }) {
         maxzoom: OWN_SHIP_MAXZOOM,
         data: { type: 'FeatureCollection', features: [] },
       })
+      // Dark casing under the cyan line and ticks so they read on light and dark basemaps.
+      map.addLayer({
+        id: 'aircraft-trajectory-casing',
+        type: 'line',
+        source: 'aircraft-trajectory',
+        filter: ['==', ['get', 'type'], 'line'],
+        paint: {
+          'line-color': TRAJECTORY_CASING_COLOR,
+          'line-width': 4.5,
+        },
+      })
+      map.addLayer({
+        id: 'aircraft-trajectory-ticks-casing',
+        type: 'line',
+        source: 'aircraft-trajectory',
+        filter: ['==', ['get', 'type'], 'tick'],
+        paint: {
+          'line-color': TRAJECTORY_CASING_COLOR,
+          'line-width': 4.5,
+        },
+      })
       map.addLayer({
         id: 'aircraft-trajectory-line',
         type: 'line',
         source: 'aircraft-trajectory',
         filter: ['==', ['get', 'type'], 'line'],
         paint: {
-          'line-color': '#facc15',
+          'line-color': TRAJECTORY_COLOR,
           'line-width': 2,
           'line-opacity': 0.75,
         },
@@ -3126,7 +3147,7 @@ export default function MapView({ auth }: { auth: AuthState }) {
         source: 'aircraft-trajectory',
         filter: ['==', ['get', 'type'], 'tick'],
         paint: {
-          'line-color': '#facc15',
+          'line-color': TRAJECTORY_COLOR,
           'line-width': 2,
           'line-opacity': 0.75,
         },

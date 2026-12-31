@@ -84,7 +84,7 @@ import {
 import {
   symbolGroundY, LIMITING_LABEL_MERGE_PX, POI_SCALE, POI_HALO_COLOR, POI_HALO_WIDTH, POI_EDGE_COLOR, POI_EDGE_WIDTH, POI_FILL_OPACITY, poiCenterY, SKY_TOP, SKY_BOTTOM, PLAN_COLOR, MSA_COLOR, GROUND_OUTLINE, CORRIDOR_FILL, CORRIDOR_OUTLINE, CORRIDOR_OUTLINE_WIDTH,
   DANGER_COLOR, DANGER_TEXT, PHASE_SHORT_COLOR, WIND_LABEL_COLOR, windAloftFit, terrainGradientStops, phaseLabelText,
-  FLOWN_COLOR, FLOWN_GAP_COLOR, GROUND_COLOR, FLOWN_SPEED_COLOR, FLOWN_NEAR_FIELD_COLOR, FLOWN_NEAR_FIELD_NM,
+  FLOWN_COLOR, FLOWN_GAP_COLOR, GROUND_COLOR, FLOWN_SPEED_COLOR, FLOWN_NEAR_FIELD_COLOR, FLOWN_NEAR_FIELD_NM, TRAJECTORY_COLOR,
 } from '@open-vfr/shared/radarStyle'
 import {
   flownAltitudeAt, flownIndexAt, flownLineParts, formatElapsed, formatUtcTime, flownGaps, flownSpeedScale, flownSpeedRuns,
@@ -2841,13 +2841,13 @@ export const VerticalProfile = React.memo(function VerticalProfile({
                 {/* ── Trajectory ticks ─────────────────────────────────── */}
                 {ownLayer.ticks.map((x, i) => (
                   <SvgLine key={`traj-${i}`} x1={x} y1={MARGIN_T} x2={x} y2={MARGIN_T + plotH}
-                    stroke="rgba(250,204,21,0.70)" strokeWidth={1} strokeDasharray="3,3" />
+                    stroke={TRAJECTORY_COLOR} strokeOpacity={0.70} strokeWidth={1} strokeDasharray="3,3" />
                 ))}
 
                 {/* ── Vertical-speed-aware trajectory line ────────────────
                      Climb/descent/level colour follows the *current* vspeed,
                      linearly extrapolated to each distance tick above —
-                     distinct from the yellow dashed distance/time ticks
+                     distinct from the cyan dashed distance/time ticks
                      (which stay purely horizontal reference marks) and from
                      the planned line's performance-model path (which
                      models the level-off/climb schedule from departure;
@@ -3129,7 +3129,8 @@ function makeStyles(theme: ScaledTheme) {
   },
   trajLabel: {
     position: 'absolute',
-    color:    'rgba(250,204,21,0.90)',
+    color:    TRAJECTORY_COLOR,
+    opacity:  0.9,
     fontSize: 9,
     fontWeight: '600',
   },
