@@ -55,12 +55,22 @@ def http_get(url: str, *, headers: dict[str, str] | None = None, timeout: int = 
 
 
 def write_json_atomic(path: Path, data: Any) -> tuple[int, str]:
-    """Write compact JSON atomically and return (bytes, sha256_hex)."""
-    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    """Write deterministic compact JSON atomically and return (bytes, sha256_hex)."""
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_bytes(raw)
     os.replace(tmp, path)
     return len(raw), hashlib.sha256(raw).hexdigest()
+
+
+def build_timestamp_iso() -> str:
+    """Return UTC ISO-8601 timestamp, honoring SOURCE_DATE_EPOCH for reproducible builds."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if epoch.isdigit():
+        dt = datetime.datetime.fromtimestamp(int(epoch), tz=datetime.timezone.utc)
+    else:
+        dt = datetime.datetime.now(datetime.timezone.utc)
+    return dt.replace(microsecond=0).isoformat()
 
 
 def parse_ofmx_coord(val: str | None) -> float | None:
@@ -915,10 +925,14 @@ def update_search_index(
         )
 
     existing_countries.add(country_code)
+    merged_items = sorted(
+        existing_items + items,
+        key=lambda it: (str(it[4]), str(it[0]), str(it[1]), str(it[2]), float(it[5]), float(it[6])),
+    )
     doc = {
         "v": 1,
         "countries": sorted(existing_countries),
-        "items": existing_items + items,
+        "items": merged_items,
     }
     return write_json_atomic(path, doc)
 
@@ -933,7 +947,7 @@ def update_manifest(
 ) -> None:
     """Merge a country's files, dataset metadata, and airspace_classes into manifest.json."""
     path = out_dir / "manifest.json"
-    now_iso = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+    now_iso = build_timestamp_iso()
     manifest: dict[str, Any] = {"generated_at": now_iso, "countries": {}, "files": {}, "airspace_classes": {}}
     if path.exists():
         try:
@@ -948,12 +962,18 @@ def update_manifest(
     manifest.setdefault("countries", {})
     manifest.setdefault("airspace_classes", {})
 
-    for fname, (size, sha) in file_meta.items():
-        manifest["files"][fname] = {"sha256": sha, "bytes": size}
+    for fname, (size, sha) in sorted(file_meta.items()):
+        entry: dict[str, Any] = {"sha256": sha, "bytes": size}
+        prev = manifest["files"].get(fname)
+        if isinstance(prev, dict):
+            for extra in ("maxzoom", "levels"):
+                if extra in prev:
+                    entry[extra] = prev[extra]
+        manifest["files"][fname] = entry
 
     cc_datasets = manifest["countries"].setdefault(country_code, {})
-    for ds_id, count in dataset_counts.items():
-        entry: dict[str, Any] = {"loaded_at": now_iso, "row_count": count}
+    for ds_id, count in sorted(dataset_counts.items()):
+        entry = {"loaded_at": now_iso, "row_count": count}
         if ds_id in ("airspace", "aerodromes", "navaids", "waypoints", "runways", "runway_thresholds"):
             entry["airac_cycle"] = airac
         cc_datasets[ds_id] = entry

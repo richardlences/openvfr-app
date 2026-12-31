@@ -27,19 +27,19 @@ MAX_ZOOM = 12
 
 def summit_minzoom(props: dict) -> int:
     if props.get("kind") == "pass":
-        return 9
+        return 11
     sort = props.get("sort")
     if isinstance(sort, (int, float)) and not isinstance(sort, bool) and math.isfinite(sort):
         elev_m = -float(sort)
     else:
         return MIN_ZOOM
-    if elev_m >= 1500:
+    if elev_m >= 1800:
         return 8
-    if elev_m >= 1200:
+    if elev_m >= 1500:
         return 9
-    if elev_m >= 900:
+    if elev_m >= 1200:
         return 10
-    if elev_m >= 600:
+    if elev_m >= 850:
         return 11
     return 12
 
@@ -84,12 +84,15 @@ def main() -> int:
     out_f = open(args.output, "w", encoding="utf-8") if args.output else sys.stdout
     counts: Counter[int] = Counter()
     dropped = 0
+    rows: list[tuple[tuple, dict]] = []
     try:
         for feat in iter_features(in_f):
             props = feat.get("properties") or {}
             sort = props.get("sort")
+            sort_num = 0.0
             if isinstance(sort, (int, float)) and not isinstance(sort, bool) and math.isfinite(sort):
-                if -float(sort) > args.max_elevation_m:
+                sort_num = float(sort)
+                if -sort_num > args.max_elevation_m:
                     dropped += 1
                     continue
             mz = max(MIN_ZOOM, min(MAX_ZOOM, summit_minzoom(props)))
@@ -98,7 +101,19 @@ def main() -> int:
             tc["layer"] = args.layer
             feat["tippecanoe"] = tc
             counts[mz] += 1
-            out_f.write(json.dumps(feat, ensure_ascii=False, separators=(",", ":")) + "\n")
+            coords = (feat.get("geometry") or {}).get("coordinates") or [0.0, 0.0]
+            key = (
+                mz,
+                sort_num,
+                float(coords[1]) if len(coords) >= 2 else 0.0,
+                float(coords[0]) if len(coords) >= 1 else 0.0,
+                str(props.get("kind") or ""),
+                str(props.get("tm") or props.get("m") or ""),
+            )
+            rows.append((key, feat))
+        rows.sort(key=lambda item: item[0])
+        for _, feat in rows:
+            out_f.write(json.dumps(feat, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n")
     finally:
         if args.input:
             in_f.close()
