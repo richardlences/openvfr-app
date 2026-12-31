@@ -41,7 +41,14 @@ RUN pnpm rebuild esbuild
 
 COPY . .
 
-RUN pnpm --filter web build
+# Optional split tile host: when VITE_TILES_BASE_URL is passed at build time
+# (an object-storage bucket root — files at the bucket root, no /tiles
+# prefix), bake it in via .env.production.local. Unset keeps the
+# same-origin /tiles default (an empty env var would override the `??`
+# fallback in src/utils/env.ts, hence the conditional file, not ENV).
+ARG VITE_TILES_BASE_URL=""
+RUN if [ -n "$VITE_TILES_BASE_URL" ]; then printf 'VITE_TILES_BASE_URL=%s\n' "$VITE_TILES_BASE_URL" > apps/web/.env.production.local; fi \
+    && pnpm --filter web build
 
 # ── Stage 2: Serve ────────────────────────────────────────────────────────────
 FROM nginx:1.30-alpine AS runner
@@ -52,7 +59,9 @@ COPY --from=builder /app/apps/web/dist /usr/share/nginx/html
 # .pmtiles/GeoJSON tile files are mounted at runtime (public/tiles →
 # /usr/share/nginx/html/tiles) so they are not baked into the image. See
 # docs/self-hosting.md for how to generate them. This keeps the image small
-# and allows tile updates without a rebuild.
+# and allows tile updates without a rebuild. When built with
+# VITE_TILES_BASE_URL (above) the SPA fetches tiles from that host instead
+# and nothing needs mounting.
 
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
